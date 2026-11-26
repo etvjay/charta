@@ -17,6 +17,7 @@ contract ConfidentialDealVault is IConfidentialDealVault {
     IERC20Minimal public immutable settlementToken;
     address public immutable admin;
     IZKVerifier public zkVerifier;
+    IZKVerifier public joinSplitVerifier;
 
     bytes32 public constant CLAIM_TYPEHASH = keccak256(
         "ClaimToStealth(bytes32 dealId,uint8 legIndex,address stealthAddress,uint256 amount,bytes32 salt,address actor,uint256 deadline)"
@@ -285,6 +286,51 @@ contract ConfidentialDealVault is IConfidentialDealVault {
     function setZKVerifier(address verifier) external {
         if (msg.sender != admin) revert UnauthorizedOriginator();
         zkVerifier = IZKVerifier(verifier);
+    }
+
+    /// @inheritdoc IConfidentialDealVault
+    function setJoinSplitVerifier(address verifier) external {
+        if (msg.sender != admin) revert UnauthorizedOriginator();
+        joinSplitVerifier = IZKVerifier(verifier);
+    }
+
+    /// @inheritdoc IConfidentialDealVault
+    function transferConfidentialNoteWithZKProof(
+        bytes32 dealId,
+        uint8 legIndex,
+        bytes32 inCommitment,
+        bytes32 inNullifier,
+        bytes32[2] calldata outCommitments,
+        bytes[2] calldata encryptedNotes,
+        bytes calldata proof
+    ) external nonReentrant {
+        if (address(joinSplitVerifier) == address(0)) revert ZKVerifierNotSet();
+        if (
+            outCommitments[0] == bytes32(0) ||
+            outCommitments[1] == bytes32(0) ||
+            outCommitments[0] == outCommitments[1]
+        ) {
+            revert InvalidCommitments();
+        }
+
+        bytes32[] memory publicInputs = new bytes32[](6);
+        publicInputs[0] = dealId;
+        publicInputs[1] = bytes32(uint256(legIndex));
+        publicInputs[2] = inCommitment;
+        publicInputs[3] = inNullifier;
+        publicInputs[4] = outCommitments[0];
+        publicInputs[5] = outCommitments[1];
+
+        if (!joinSplitVerifier.verifyProof(proof, publicInputs)) revert InvalidZKProof();
+
+        _consumeNoteAndMandate(dealId, legIndex, inCommitment, inNullifier, 0, msg.sender);
+
+        for (uint256 i = 0; i < 2; ++i) {
+            bytes32 outC = outCommitments[i];
+            if (_activeCommitments[dealId][outC]) revert InvalidCommitments();
+            _activeCommitments[dealId][outC] = true;
+            emit EncryptedNoteCreated(dealId, legIndex, outC, encryptedNotes[i]);
+        }
     }
 
     /// @inheritdoc IConfidentialDealVault

@@ -87,6 +87,13 @@ interface IConfidentialDealVault {
         bytes32 indexed commitment
     );
 
+    event EncryptedNoteCreated(
+        bytes32 indexed dealId,
+        uint8 indexed legIndex,
+        bytes32 indexed commitment,
+        bytes encryptedNote
+    );
+
     event ConfidentialReceiptAnchored(
         bytes32 indexed dealId,
         uint8 indexed legIndex,
@@ -149,6 +156,18 @@ interface IConfidentialDealVault {
     ) external;
 
     function setZKVerifier(address verifier) external;
+
+    function setJoinSplitVerifier(address verifier) external;
+
+    function transferConfidentialNoteWithZKProof(
+        bytes32 dealId,
+        uint8 legIndex,
+        bytes32 inCommitment,
+        bytes32 inNullifier,
+        bytes32[2] calldata outCommitments,
+        bytes[2] calldata encryptedNotes,
+        bytes calldata proof
+    ) external;
 
     function claimWithZKProof(
         bytes32 dealId,
