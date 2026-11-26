@@ -12,12 +12,36 @@ interface IConfidentialDealVault {
         bool cancelled;
     }
 
+    struct AuthorityMandate {
+        uint256 legMask;
+        uint256 maxAmount;
+        uint256 spentAmount;
+        uint64 expiresAt;
+        bool revoked;
+    }
+
     error InvalidToken();
     error InvalidAmount();
+    error InvalidDealRoot();
     error InvalidExpiry();
     error InvalidCommitments();
+    error InvalidRecipient();
+    error InvalidLegIndex();
     error DealAlreadyExists();
     error DealNotFound();
+    error DealCancelled();
+    error DealNotExpired();
+    error UnauthorizedOriginator();
+    error UnauthorizedMandate();
+    error MandateRevokedError();
+    error MandateExpired();
+    error ExceedsMandateCap();
+    error DuplicateSignerApproval();
+    error InsufficientApprovals();
+    error CommitmentNotActive();
+    error NullifierAlreadySpent();
+    error ZKVerifierNotSet();
+    error InvalidZKProof();
     error TransferFailed();
     error ReentrancyBlocked();
 
@@ -30,6 +54,47 @@ interface IConfidentialDealVault {
         uint64 expiresAt
     );
 
+    event MandateGranted(
+        bytes32 indexed dealId,
+        address indexed actor,
+        uint256 legMask,
+        uint256 maxAmount,
+        uint64 expiresAt
+    );
+
+    event MandateRevoked(bytes32 indexed dealId, address indexed actor);
+
+    event LegApproved(
+        bytes32 indexed dealId,
+        uint8 indexed legIndex,
+        address indexed signer,
+        uint8 approvalCount,
+        uint8 threshold
+    );
+
+    event NoteSpent(
+        bytes32 indexed dealId,
+        uint8 indexed legIndex,
+        bytes32 indexed commitment,
+        bytes32 nullifier
+    );
+
+    event ConfidentialNoteCreated(
+        bytes32 indexed dealId,
+        uint8 indexed legIndex,
+        bytes32 indexed commitment
+    );
+
+    event ConfidentialReceiptAnchored(
+        bytes32 indexed dealId,
+        uint8 indexed legIndex,
+        bytes32 indexed nullifier,
+        bytes32 dealRoot,
+        uint256 amount
+    );
+
+    event DealRefunded(bytes32 indexed dealId, address indexed originator, uint256 amount);
+
     function createAndFundDeal(
         bytes32 dealId,
         bytes32 dealRoot,
@@ -39,9 +104,56 @@ interface IConfidentialDealVault {
         uint8[] calldata legThresholds
     ) external;
 
+    function grantMandate(
+        bytes32 dealId,
+        address actor,
+        uint256 legMask,
+        uint256 maxAmount,
+        uint64 expiresAt
+    ) external;
+
+    function revokeMandate(bytes32 dealId, address actor) external;
+
+    function approveLeg(bytes32 dealId, uint8 legIndex) external;
+
+    function claimToStealth(
+        bytes32 dealId,
+        uint8 legIndex,
+        address stealthAddress,
+        uint256 amount,
+        bytes32 salt
+    ) external;
+
+    function transferConfidentialNote(
+        bytes32 dealId,
+        uint8 legIndex,
+        address currentRecipient,
+        uint256 inputAmount,
+        bytes32 inputSalt,
+        address[] calldata outputRecipients,
+        uint256[] calldata outputAmounts,
+        bytes32[] calldata outputSalts
+    ) external;
+
+    function setZKVerifier(address verifier) external;
+
+    function claimWithZKProof(
+        bytes32 dealId,
+        uint8 legIndex,
+        bytes32 commitment,
+        bytes32 nullifier,
+        address stealthAddress,
+        uint256 amount,
+        bytes calldata proof,
+        bytes32[] calldata publicInputs
+    ) external;
+
+    function refundExpiredDeal(bytes32 dealId) external;
+
     function getDeal(bytes32 dealId) external view returns (Deal memory);
-
+    function getMandate(bytes32 dealId, address actor) external view returns (AuthorityMandate memory);
     function isCommitmentActive(bytes32 dealId, bytes32 commitment) external view returns (bool);
-
+    function isNullifierSpent(bytes32 nullifier) external view returns (bool);
     function getLegThreshold(bytes32 dealId, uint8 legIndex) external view returns (uint8);
+    function getLegApprovalCount(bytes32 dealId, uint8 legIndex) external view returns (uint8);
 }
