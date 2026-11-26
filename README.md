@@ -1,5 +1,7 @@
 # Charta — Zero-Leakage Multiparty Deal Settlement on QIE
 
+**Confidential multiparty deal sheets on one shared transaction.**
+
 Built for **QIE Hackathon 3.0 (Mainnet Edition)** — **Commerce & Real World** / **DeFi & Financial Infrastructure**.
 
 Coordinate multi-party B2B deals on **one shared transaction** without leaking margins, unit prices, or unrelated legs to the wrong counterparty.

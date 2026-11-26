@@ -6,7 +6,7 @@ export const OPENAPI_SPEC = {
     title: "Charta — Zero-Leakage Multiparty Deal Settlement API",
     version: "1.0.0",
     description:
-      "Canton-style role-scoped subtransaction views, M-of-N authority, ECDH stealth + Groth16 JoinSplit confidential QUSDC settlement, and ISO 20022 receipts on QIE V3.",
+      "Confidential multiparty deal sheets on one shared transaction: Canton-style role-scoped subtransaction views, M-of-N authority, ECDH stealth + Groth16 JoinSplit confidential QUSDC settlement, and ISO 20022 receipts on QIE V3.",
   },
   paths: {
     "/health": { get: { summary: "Service health", responses: { "200": { description: "OK" } } } },

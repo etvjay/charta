@@ -3,6 +3,7 @@
 ## 1. Product Identity & Hackathon Alignment
 - **Name:** **Charta**
 - **Title:** Charta — Zero-Leakage Multiparty Deal Settlement on QIE
+- **Subtitle:** Confidential multiparty deal sheets on one shared transaction.
 - **Tagline:** Coordinate multi-party B2B deals on one shared transaction without leaking margins, pricing, or unrelated terms to the wrong counterparty.
 - **Primary Track:** **Commerce & Real World** (QIE Hackathon 3.0 · Mainnet Edition)
 - **Secondary Track:** **DeFi & Financial Infrastructure**

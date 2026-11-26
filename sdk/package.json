@@ -1,7 +1,7 @@
 {
   "name": "@qie/scoped-deal-sdk",
   "version": "0.1.0",
-  "description": "Charta TypeScript SDK — Zero-leakage multiparty deal settlement on QIE",
+  "description": "Charta TypeScript SDK — Confidential multiparty deal sheets on one shared transaction & zero-leakage QIE settlement",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
