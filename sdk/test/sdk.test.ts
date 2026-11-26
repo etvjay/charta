@@ -3,7 +3,9 @@ import { createHmac } from "node:crypto";
 import { Wallet, computeAddress, keccak256, toUtf8Bytes } from "ethers";
 import { buildApp } from "../../api/src/app.js";
 import type { ChainSyncService } from "../../api/src/services/chainSyncService.js";
+import { StaticX402Verifier } from "../../api/src/middleware/x402.js";
 import {
+  ChartaClient,
   QieDealClient,
   QieApiError,
   deriveStealthPrivateKey,
@@ -11,6 +13,7 @@ import {
   decryptEnvelope,
   verifyMerkleProof,
   verifyWebhookSignature,
+  createDealWithX402,
 } from "../src/index.js";
 
 describe("@qie/scoped-deal-sdk End-to-End Integration", () => {
@@ -38,6 +41,13 @@ describe("@qie/scoped-deal-sdk End-to-End Integration", () => {
         async relayJoinSplit() {
           return { txHash: "0x" + "bb".repeat(32) };
         },
+      },
+      x402Config: {
+        payTo: orig.address,
+        asset: "0x3F43DA82eC9A4f5285F10FaF1F26EcA7319E5DA5",
+        network: "qie-1983",
+        priceBaseUnits: "100000",
+        verifier: new StaticX402Verifier(),
       },
     });
     const addr = await app.listen({ port: 0, host: "127.0.0.1" });
@@ -178,6 +188,58 @@ describe("@qie/scoped-deal-sdk End-to-End Integration", () => {
 
     const wh = await origClient.registerWebhook("https://erp.example.com/hook", ["deal.funded"]);
     expect(wh.webhookId).toMatch(/^wh_/);
+    const whList = await origClient.listWebhooks();
+    expect(whList.webhooks.length).toBeGreaterThanOrEqual(1);
+    const whRev = await origClient.revokeWebhook(wh.webhookId);
+    expect(whRev.revoked).toBe(true);
+
+    // ChartaClient: QIE ID establishment, compliance dossier & x402 helper
+    const chartaSup = new ChartaClient({ baseUrl, apiKey: SUP_KEY, signer: sup });
+    const est = await chartaSup.establishBusiness({
+      qieId: "supplier.qie",
+      legalName: "Supplier Corp",
+      jurisdiction: "US",
+      spendingPubKey: sup.signingKey.publicKey,
+    });
+    expect(est.qieId).toBe("supplier.qie");
+
+    const resolved = await origClient.resolveQieId("supplier.qie");
+    expect(resolved.actorAddress).toBe(sup.address);
+
+    const dealMeta = await chartaSup.getDeal("SDK-DEAL-001");
+    expect(dealMeta.totalAmountBaseUnits).toBe("REDACTED");
+
+    const report = await chartaSup.getComplianceReport("SDK-DEAL-001");
+    expect(report.reportVersion).toBe("charta-compliance-v1");
+
+    const x402Created = await createDealWithX402({
+      baseUrl,
+      deal: {
+        dealId: "SDK-X402-1",
+        expiresAt: Math.floor(Date.now() / 1000) + 3600,
+        legs: [
+          {
+            legIndex: 0,
+            title: "Agent Job",
+            actorAddress: sup.address,
+            actorSpendingPubKey: sup.signingKey.publicKey,
+            observerAddresses: [],
+            amountBaseUnits: "1000000",
+            approvalThreshold: 1,
+            approverAddresses: [orig.address],
+            terms: { task: "x402" },
+            redactedFieldsForActor: [],
+            redactedFieldsForObserver: [],
+          },
+        ],
+      },
+      onPaymentRequired: async (req) => ({
+        payer: orig.address,
+        txHash: "0x" + "cd".repeat(32),
+        amountBaseUnits: req.maxAmountRequired,
+      }),
+    });
+    expect(x402Created.dealId).toBe("SDK-X402-1");
 
     const painXml = `<Document><CstmrCdtTrfInitn><GrpHdr><MsgId>SDK-PAIN-1</MsgId></GrpHdr><PmtInf><CdtTrfTxInf><PmtId><EndToEndId>E2E-1</EndToEndId></PmtId><Amt><InstdAmt Ccy="USDC">10.00</InstdAmt></Amt><Cdtr><Nm>Sup</Nm></Cdtr></CdtTrfTxInf></PmtInf></CstmrCdtTrfInitn></Document>`;
     const painDeal = await origClient.createDealFromPain001(

@@ -15,9 +15,9 @@ export interface QieClientConfig {
 export interface DealLegInput {
   legIndex: number;
   title: string;
-  actorAddress: string;
+  actorAddress?: string;
   actorQieId?: string;
-  actorSpendingPubKey: string;
+  actorSpendingPubKey?: string;
   observerAddresses: string[];
   amountBaseUnits: string;
   approvalThreshold: number;
@@ -240,6 +240,50 @@ export class QieDealClient {
     );
   }
 
+  // --- QIE ID Business Establishment ---
+
+  establishBusiness(input: {
+    qieId: string;
+    legalName: string;
+    jurisdiction: string;
+    spendingPubKey: string;
+  }) {
+    return this.request<Record<string, unknown>>("POST", "/api/orgs/establish", input);
+  }
+
+  resolveQieId(qieId: string) {
+    return this.request<Record<string, unknown>>("GET", `/api/qie-id/${encodeURIComponent(qieId)}`);
+  }
+
+  // --- Deals & Lifecycle ---
+
+  getDeal(dealId: string) {
+    return this.request<Record<string, unknown>>("GET", `/api/deals/${encodeURIComponent(dealId)}`);
+  }
+
+  cancelDeal(dealId: string) {
+    return this.request<{ dealId: string; status: string }>(
+      "POST",
+      `/api/deals/${encodeURIComponent(dealId)}/cancel`
+    );
+  }
+
+  // --- Compliance & Audit ---
+
+  getAuditTrail(dealId: string) {
+    return this.request<{ dealId: string; events: Record<string, unknown>[] }>(
+      "GET",
+      `/api/compliance/deals/${encodeURIComponent(dealId)}/audit-trail`
+    );
+  }
+
+  getComplianceReport(dealId: string) {
+    return this.request<Record<string, unknown>>(
+      "GET",
+      `/api/compliance/deals/${encodeURIComponent(dealId)}/report`
+    );
+  }
+
   // --- Webhooks & Quotes ---
 
   registerWebhook(url: string, events: WebhookEventType[]) {
@@ -247,6 +291,17 @@ export class QieDealClient {
       "POST",
       "/api/webhooks",
       { url, events }
+    );
+  }
+
+  listWebhooks() {
+    return this.request<{ webhooks: Record<string, unknown>[] }>("GET", "/api/webhooks");
+  }
+
+  revokeWebhook(webhookId: string) {
+    return this.request<{ revoked: boolean; webhookId: string }>(
+      "DELETE",
+      `/api/webhooks/${encodeURIComponent(webhookId)}`
     );
   }
 
@@ -275,3 +330,5 @@ export class QieDealClient {
     return res.json() as Promise<Record<string, unknown>>;
   }
 }
+
+export { QieDealClient as ChartaClient };

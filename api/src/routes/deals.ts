@@ -7,6 +7,9 @@ import { RateLimiter } from "../middleware/rateLimiter.js";
 import { DealService, HttpError } from "../services/dealService.js";
 import { ReceiptService } from "../services/receiptService.js";
 import { WebhookService, type WebhookEventType } from "../services/webhookService.js";
+import { ComplianceService } from "../services/complianceService.js";
+import { QieIdService } from "../services/qieIdService.js";
+import { requireX402Payment, type X402Config } from "../middleware/x402.js";
 import type { IRelayerAdapter } from "../services/chainSyncService.js";
 import { QiedexAdapter } from "../adapters/qiedexAdapter.js";
 import type { IQiePassAdapter } from "../adapters/qiePassAdapter.js";
@@ -31,8 +34,6 @@ const createDealSchema = {
           required: [
             "legIndex",
             "title",
-            "actorAddress",
-            "actorSpendingPubKey",
             "observerAddresses",
             "amountBaseUnits",
             "approvalThreshold",
@@ -127,15 +128,31 @@ const relayJoinSplitSchema = {
   },
 };
 
+const establishBusinessSchema = {
+  body: {
+    type: "object",
+    required: ["qieId", "legalName", "jurisdiction", "spendingPubKey"],
+    properties: {
+      qieId: { type: "string", minLength: 5, maxLength: 40 },
+      legalName: { type: "string", minLength: 2, maxLength: 160 },
+      jurisdiction: { type: "string", minLength: 2, maxLength: 10 },
+      spendingPubKey: { type: "string", pattern: "^0x[a-fA-F0-9]{66,130}$" },
+    },
+  },
+};
+
 export interface RouteDeps {
   dealService: DealService;
   receiptService: ReceiptService;
   qiedexAdapter: QiedexAdapter;
   apiKeyService: ApiKeyService;
   webhookService: WebhookService;
+  complianceService: ComplianceService;
+  qieIdService: QieIdService;
   rateLimiter: RateLimiter;
   relayerAdapter?: IRelayerAdapter;
   qiePassAdapter?: IQiePassAdapter;
+  x402Config?: X402Config;
   db: SqliteDb;
 }
 
@@ -221,30 +238,20 @@ export function registerDealRoutes(app: FastifyInstance, deps: RouteDeps) {
       const caller = authenticateAndRateLimit(req, reply, deps, ["ORG_ADMIN", "OPERATOR", "ERP_SERVICE"]);
       if (!caller) return;
       try {
-        if (req.body.requireVerifiedKyc) {
-          if (!deps.qiePassAdapter) {
-            return reply.code(503).send({ error: "QIE Pass KYC adapter not configured" });
-          }
-          const participants = new Set<string>([caller.actorAddress]);
-          for (const leg of req.body.legs) {
-            participants.add(leg.actorAddress);
-            for (const a of leg.approverAddresses) participants.add(a);
-            for (const o of leg.observerAddresses) participants.add(o);
-          }
-          for (const addr of participants) {
-            const ok = await deps.qiePassAdapter.isVerified(addr);
-            if (!ok) {
-              return reply.code(403).send({
-                error: `Participant ${addr} lacks verified QIE Pass KYC attestation`,
-              });
-            }
-          }
+        const resolvedDeal = deps.qieIdService.resolveDealLegs(req.body);
+        const verdict = await deps.complianceService.evaluateDealCompliance(
+          resolvedDeal,
+          caller.actorAddress,
+          deps.qiePassAdapter
+        );
+        if (!verdict.passed) {
+          return reply.code(403).send({ error: verdict.reason ?? "Compliance policy rejected deal" });
         }
         const idemKey =
           typeof req.headers["idempotency-key"] === "string"
             ? req.headers["idempotency-key"]
             : undefined;
-        const result = deps.dealService.createDeal(req.body, caller, idemKey, "POST", "/api/deals");
+        const result = deps.dealService.createDeal(resolvedDeal, caller, idemKey, "POST", "/api/deals");
         return reply.code(result.statusCode).send(result.body);
       } catch (err) {
         if (err instanceof HttpError) return reply.code(err.statusCode).send({ error: err.message });
@@ -266,29 +273,27 @@ export function registerDealRoutes(app: FastifyInstance, deps: RouteDeps) {
     if (!caller) return;
     try {
       const parsed = parsePain001ToDeal(req.body.xml, req.body.actorMapping, req.body.expiresAt);
-      if (req.body.requireVerifiedKyc) {
-        if (!deps.qiePassAdapter) {
-          return reply.code(503).send({ error: "QIE Pass KYC adapter not configured" });
-        }
-        const participants = new Set<string>([caller.actorAddress]);
-        for (const leg of parsed.legs) {
-          participants.add(leg.actorAddress);
-          for (const a of leg.approverAddresses) participants.add(a);
-          for (const o of leg.observerAddresses) participants.add(o);
-        }
-        for (const addr of participants) {
-          if (!(await deps.qiePassAdapter.isVerified(addr))) {
-            return reply.code(403).send({
-              error: `Participant ${addr} lacks verified QIE Pass KYC attestation`,
-            });
-          }
-        }
+      if (req.body.requireVerifiedKyc !== undefined) {
+        parsed.requireVerifiedKyc = req.body.requireVerifiedKyc;
+      }
+      const verdict = await deps.complianceService.evaluateDealCompliance(
+        parsed,
+        caller.actorAddress,
+        deps.qiePassAdapter
+      );
+      if (!verdict.passed) {
+        return reply.code(403).send({ error: verdict.reason ?? "Compliance policy rejected deal" });
       }
       const idemKey =
         typeof req.headers["idempotency-key"] === "string"
           ? req.headers["idempotency-key"]
           : undefined;
       const result = deps.dealService.createDeal(parsed, caller, idemKey, "POST", "/api/deals/from-pain001");
+      if (result.statusCode === 201) {
+        deps.complianceService.recordAuditEvent(parsed.dealId, caller.actorAddress, "DEAL_CREATED_PAIN001", {
+          travelRuleTriggered: verdict.travelRuleTriggered,
+        });
+      }
       return reply.code(result.statusCode).send(result.body);
     } catch (err) {
       if (err instanceof HttpError) return reply.code(err.statusCode).send({ error: err.message });
@@ -415,6 +420,43 @@ export function registerDealRoutes(app: FastifyInstance, deps: RouteDeps) {
     }
   });
 
+  // QIE ID Business Establishment & Lookup
+  app.post<{
+    Body: { qieId: string; legalName: string; jurisdiction: string; spendingPubKey: string };
+  }>("/api/orgs/establish", { schema: establishBusinessSchema }, async (req, reply) => {
+    const caller = authenticateAndRateLimit(req, reply, deps, ["ORG_ADMIN"]);
+    if (!caller) return;
+    try {
+      const kycVerified = deps.qiePassAdapter
+        ? await deps.qiePassAdapter.isVerified(caller.actorAddress)
+        : false;
+      const profile = deps.qieIdService.establishBusiness({
+        qieId: req.body.qieId,
+        actorAddress: caller.actorAddress,
+        legalName: req.body.legalName,
+        jurisdiction: req.body.jurisdiction,
+        spendingPubKey: req.body.spendingPubKey,
+        kycVerified,
+      });
+      deps.complianceService.recordAuditEvent(`org:${profile.qieId}`, caller.actorAddress, "BUSINESS_ESTABLISHED", {
+        legalName: profile.legalName,
+        jurisdiction: profile.jurisdiction,
+      });
+      return reply.code(201).send(profile);
+    } catch (err) {
+      if (err instanceof HttpError) return reply.code(err.statusCode).send({ error: err.message });
+      throw err;
+    }
+  });
+
+  app.get<{ Params: { qieId: string } }>("/api/qie-id/:qieId", async (req, reply) => {
+    const caller = authenticateAndRateLimit(req, reply, deps);
+    if (!caller) return;
+    const profile = deps.qieIdService.resolveQieId(req.params.qieId);
+    if (!profile) return reply.code(404).send({ error: "QIE ID not established" });
+    return reply.code(200).send(profile);
+  });
+
   // Webhooks
   app.post<{ Body: { url: string; events: WebhookEventType[] } }>(
     "/api/webhooks",
@@ -426,6 +468,160 @@ export function registerDealRoutes(app: FastifyInstance, deps: RouteDeps) {
         return reply.code(201).send(sub);
       } catch (err) {
         return reply.code(400).send({ error: (err as Error).message });
+      }
+    }
+  );
+
+  app.get("/api/webhooks", async (req, reply) => {
+    const caller = authenticateAndRateLimit(req, reply, deps, ["ORG_ADMIN", "ERP_SERVICE", "AUDITOR"]);
+    if (!caller) return;
+    return reply.code(200).send({ webhooks: deps.webhookService.listWebhooks(caller.actorAddress) });
+  });
+
+  app.delete<{ Params: { webhookId: string } }>("/api/webhooks/:webhookId", async (req, reply) => {
+    const caller = authenticateAndRateLimit(req, reply, deps, ["ORG_ADMIN", "ERP_SERVICE"]);
+    if (!caller) return;
+    const ok = deps.webhookService.revokeWebhook(req.params.webhookId, caller.actorAddress);
+    if (!ok) return reply.code(404).send({ error: "Webhook not found or not owned by caller" });
+    return reply.code(200).send({ revoked: true, webhookId: req.params.webhookId });
+  });
+
+  // RESTful Deal Resource & Lifecycle
+  app.get<{ Params: { id: string } }>("/api/deals/:id", async (req, reply) => {
+    const caller = authenticateAndRateLimit(req, reply, deps);
+    if (!caller) return;
+    try {
+      // Enforce scoped access before returning deal metadata
+      deps.dealService.getScopedView(req.params.id, caller);
+      const deal = deps.dealService.getDealRecord(req.params.id);
+      const isOrig = deal.originatorAddress.toLowerCase() === caller.actorAddress.toLowerCase();
+      return reply.code(200).send({
+        ...deal,
+        totalAmountBaseUnits: isOrig ? deal.totalAmountBaseUnits : "REDACTED",
+      });
+    } catch (err) {
+      if (err instanceof HttpError) return reply.code(err.statusCode).send({ error: err.message });
+      throw err;
+    }
+  });
+
+  app.post<{ Params: { id: string } }>("/api/deals/:id/cancel", async (req, reply) => {
+    const caller = authenticateAndRateLimit(req, reply, deps, ["ORG_ADMIN", "OPERATOR"]);
+    if (!caller) return;
+    try {
+      const deal = deps.dealService.getDealRecord(req.params.id);
+      if (deal.originatorAddress.toLowerCase() !== caller.actorAddress.toLowerCase()) {
+        return reply.code(403).send({ error: "Only deal originator may cancel a DRAFT deal" });
+      }
+      if (deal.status !== "DRAFT") {
+        return reply.code(409).send({ error: `Cannot cancel deal in status ${deal.status}` });
+      }
+      deps.db.prepare("UPDATE deals SET status = 'CANCELLED' WHERE deal_id = ?").run(deal.dealId);
+      deps.complianceService.recordAuditEvent(deal.dealId, caller.actorAddress, "DEAL_CANCELLED", {});
+      return reply.code(200).send({ dealId: deal.dealId, status: "CANCELLED" });
+    } catch (err) {
+      if (err instanceof HttpError) return reply.code(err.statusCode).send({ error: err.message });
+      throw err;
+    }
+  });
+
+  // Compliance Audit Trail & Dossier
+  app.get<{ Params: { id: string } }>("/api/compliance/deals/:id/audit-trail", async (req, reply) => {
+    const caller = authenticateAndRateLimit(req, reply, deps);
+    if (!caller) return;
+    try {
+      deps.dealService.getScopedView(req.params.id, caller);
+      const deal = deps.dealService.getDealRecord(req.params.id);
+      const isOrig = deal.originatorAddress.toLowerCase() === caller.actorAddress.toLowerCase();
+      return reply.code(200).send({
+        dealId: req.params.id,
+        events: deps.complianceService.getAuditTrail(req.params.id, isOrig),
+      });
+    } catch (err) {
+      if (err instanceof HttpError) return reply.code(err.statusCode).send({ error: err.message });
+      throw err;
+    }
+  });
+
+  app.get<{ Params: { id: string } }>("/api/compliance/deals/:id/report", async (req, reply) => {
+    const caller = authenticateAndRateLimit(req, reply, deps);
+    if (!caller) return;
+    try {
+      const report = deps.complianceService.generateComplianceReport(
+        req.params.id,
+        caller,
+        deps.dealService
+      );
+      return reply.code(200).send(report);
+    } catch (err) {
+      if (err instanceof HttpError) return reply.code(err.statusCode).send({ error: err.message });
+      throw err;
+    }
+  });
+
+  // x402 Agent Pay-Per-Deal Endpoint (HTTP 402 Payment Required)
+  app.post<{ Body: CreateDealInput }>(
+    "/api/x402/deals",
+    { schema: createDealSchema },
+    async (req, reply) => {
+      if (!deps.x402Config) {
+        return reply.code(503).send({ error: "x402 payment gateway not configured" });
+      }
+      const ipRl = deps.rateLimiter.consume(`ip:${req.ip}`);
+      if (!ipRl.allowed) {
+        return reply.code(429).header("Retry-After", String(ipRl.retryAfterSec)).send({
+          error: "Rate limit exceeded",
+        });
+      }
+      let resolvedDeal: CreateDealInput;
+      try {
+        resolvedDeal = deps.qieIdService.resolveDealLegs(req.body);
+      } catch (err) {
+        if (err instanceof HttpError) return reply.code(err.statusCode).send({ error: err.message });
+        throw err;
+      }
+      const payment = await requireX402Payment(
+        req,
+        reply,
+        deps.db,
+        deps.x402Config,
+        "Create a Charta multiparty confidential deal sheet"
+      );
+      if (!payment) return;
+
+      const agentIdentity: ApiKeyIdentity = {
+        actorAddress: payment.payer,
+        qieId: `${payment.payer.slice(0, 10).toLowerCase()}.qie`,
+      };
+      try {
+        const verdict = await deps.complianceService.evaluateDealCompliance(
+          resolvedDeal,
+          agentIdentity.actorAddress,
+          deps.qiePassAdapter
+        );
+        if (!verdict.passed) {
+          return reply.code(403).send({ error: verdict.reason ?? "Compliance policy rejected deal" });
+        }
+        const idemKey =
+          typeof req.headers["idempotency-key"] === "string"
+            ? req.headers["idempotency-key"]
+            : undefined;
+        const result = deps.dealService.createDeal(
+          resolvedDeal,
+          agentIdentity,
+          idemKey,
+          "POST",
+          "/api/x402/deals"
+        );
+        if (result.statusCode === 201) {
+          deps.complianceService.recordAuditEvent(req.body.dealId, agentIdentity.actorAddress, "DEAL_CREATED_X402", {
+            paymentRef: payment.paymentRef,
+          });
+        }
+        return reply.code(result.statusCode).send({ ...result.body, x402PaymentRef: payment.paymentRef });
+      } catch (err) {
+        if (err instanceof HttpError) return reply.code(err.statusCode).send({ error: err.message });
+        throw err;
       }
     }
   );

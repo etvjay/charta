@@ -6,6 +6,9 @@ import { RateLimiter } from "./middleware/rateLimiter.js";
 import { DealService } from "./services/dealService.js";
 import { ReceiptService } from "./services/receiptService.js";
 import { WebhookService } from "./services/webhookService.js";
+import { ComplianceService, type CompliancePolicy } from "./services/complianceService.js";
+import { QieIdService } from "./services/qieIdService.js";
+import type { X402Config } from "./middleware/x402.js";
 import { ChainSyncService, type IRelayerAdapter } from "./services/chainSyncService.js";
 import { QiedexAdapter } from "./adapters/qiedexAdapter.js";
 import type { IQiePassAdapter } from "./adapters/qiePassAdapter.js";
@@ -19,6 +22,8 @@ export interface AppConfig {
   rateLimitMax?: number;
   relayerAdapter?: IRelayerAdapter;
   qiePassAdapter?: IQiePassAdapter;
+  compliancePolicy?: CompliancePolicy;
+  x402Config?: X402Config;
   webhookFetch?: typeof fetch;
 }
 
@@ -32,6 +37,8 @@ export async function buildApp(config: AppConfig) {
   const dealService = new DealService(db);
   const receiptService = new ReceiptService(dealService);
   const webhookService = new WebhookService(db, config.webhookFetch);
+  const complianceService = new ComplianceService(db, config.compliancePolicy);
+  const qieIdService = new QieIdService(db);
   const chainSyncService = new ChainSyncService(db, webhookService);
   const qiedexAdapter = new QiedexAdapter();
 
@@ -41,9 +48,12 @@ export async function buildApp(config: AppConfig) {
     qiedexAdapter,
     apiKeyService,
     webhookService,
+    complianceService,
+    qieIdService,
     rateLimiter,
     relayerAdapter: config.relayerAdapter,
     qiePassAdapter: config.qiePassAdapter,
+    x402Config: config.x402Config,
     db,
   });
   registerDocsRoutes(app);

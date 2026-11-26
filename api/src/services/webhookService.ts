@@ -71,6 +71,38 @@ export class WebhookService {
     return { webhookId, secret, url, events };
   }
 
+  listWebhooks(ownerAddress: string): WebhookSubscription[] {
+    const rows = this.db
+      .prepare(
+        `SELECT webhook_id, owner_address, url, events_json, active
+         FROM webhooks WHERE LOWER(owner_address) = LOWER(?) ORDER BY created_at DESC`
+      )
+      .all(ownerAddress) as Array<{
+      webhook_id: string;
+      owner_address: string;
+      url: string;
+      events_json: string;
+      active: number;
+    }>;
+
+    return rows.map((r) => ({
+      webhookId: r.webhook_id,
+      ownerAddress: r.owner_address,
+      url: r.url,
+      events: JSON.parse(r.events_json) as WebhookEventType[],
+      active: r.active === 1,
+    }));
+  }
+
+  revokeWebhook(webhookId: string, ownerAddress: string): boolean {
+    const res = this.db
+      .prepare(
+        `UPDATE webhooks SET active = 0 WHERE webhook_id = ? AND LOWER(owner_address) = LOWER(?)`
+      )
+      .run(webhookId, ownerAddress);
+    return Number(res.changes ?? 0) > 0;
+  }
+
   signPayload(secret: string, timestampSec: string, bodyJson: string): string {
     return createHmac("sha256", secret).update(`${timestampSec}.${bodyJson}`).digest("hex");
   }

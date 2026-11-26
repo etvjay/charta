@@ -18,8 +18,23 @@ export const OPENAPI_SPEC = {
       get: { summary: "List caller-authorized deals (paginated)", responses: { "200": { description: "Deals" } } },
       post: { summary: "Create canonical deal sheet (idempotent)", responses: { "201": { description: "Created" } } },
     },
+    "/api/orgs/establish": {
+      post: { summary: "Establish a .qie business profile bound to caller wallet", responses: { "201": { description: "Established" } } },
+    },
+    "/api/qie-id/{qieId}": {
+      get: { summary: "Resolve an established .qie business profile", responses: { "200": { description: "Resolved" } } },
+    },
     "/api/deals/from-pain001": {
       post: { summary: "Create deal sheet from ISO 20022 pain.001 XML", responses: { "201": { description: "Created" } } },
+    },
+    "/api/x402/deals": {
+      post: { summary: "Agent pay-per-deal creation via HTTP 402 (x402) QUSDC payment", responses: { "201": { description: "Created" }, "402": { description: "Payment Required" } } },
+    },
+    "/api/deals/{id}": {
+      get: { summary: "Fetch deal metadata (scoped access)", responses: { "200": { description: "Deal metadata" } } },
+    },
+    "/api/deals/{id}/cancel": {
+      post: { summary: "Cancel a DRAFT deal (originator only)", responses: { "200": { description: "Cancelled" } } },
     },
     "/api/deals/{id}/view": {
       get: { summary: "Get role-scoped subtransaction view with field redaction", responses: { "200": { description: "View" } } },
@@ -34,7 +49,17 @@ export const OPENAPI_SPEC = {
       post: { summary: "Relay Groth16 JoinSplit + encrypted notes on-chain", responses: { "200": { description: "Relayed" } } },
     },
     "/api/webhooks": {
+      get: { summary: "List caller webhook subscriptions", responses: { "200": { description: "Webhooks" } } },
       post: { summary: "Register HMAC-SHA256 webhook subscription", responses: { "201": { description: "Registered" } } },
+    },
+    "/api/webhooks/{webhookId}": {
+      delete: { summary: "Revoke a webhook subscription", responses: { "200": { description: "Revoked" } } },
+    },
+    "/api/compliance/deals/{id}/audit-trail": {
+      get: { summary: "Fetch chronological compliance audit trail for deal", responses: { "200": { description: "Audit events" } } },
+    },
+    "/api/compliance/deals/{id}/report": {
+      get: { summary: "Generate scoped compliance & Travel Rule dossier", responses: { "200": { description: "Compliance dossier" } } },
     },
     "/api/qiedex/quote": {
       get: { summary: "Get QIEDEX Mainnet QIE->QUSDC swap quote", responses: { "200": { description: "Quote" } } },

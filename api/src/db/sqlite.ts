@@ -105,6 +105,24 @@ export function createDatabase(dbPath: string): SqliteDb {
       detail_json TEXT NOT NULL,
       created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS x402_payments (
+      payment_ref TEXT PRIMARY KEY,
+      payer_address TEXT NOT NULL,
+      resource TEXT NOT NULL,
+      amount_base_units TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS qie_businesses (
+      qie_id TEXT PRIMARY KEY,
+      actor_address TEXT NOT NULL,
+      legal_name TEXT NOT NULL,
+      jurisdiction TEXT NOT NULL,
+      spending_pub_key TEXT NOT NULL,
+      kyc_verified INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
   `);
 
   return db;

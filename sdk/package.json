@@ -1,5 +1,5 @@
 {
-  "name": "@qie/scoped-deal-sdk",
+  "name": "charta-sdk",
   "version": "0.1.0",
   "description": "Charta TypeScript SDK — Confidential multiparty deal sheets on one shared transaction & zero-leakage QIE settlement",
   "type": "module",
