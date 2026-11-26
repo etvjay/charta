@@ -7,3 +7,6 @@ dist/
 contracts/out/
 contracts/cache/
 contracts/broadcast/
+circuits/node_modules/
+circuits/build/pot*.ptau
+circuits/build/*_0000.zkey
