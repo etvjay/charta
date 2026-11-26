@@ -24,6 +24,7 @@ export interface DealLegInput {
   approvalThreshold: number;
   approverAddresses: string[];
   terms: Record<string, string>;
+  encryptedTermsBlob?: string;
   redactedFieldsForActor: string[];
   redactedFieldsForObserver: string[];
 }
@@ -40,6 +41,7 @@ export interface StoredDealLeg extends DealLegInput {
 export interface CreateDealInput {
   dealId: string;
   expiresAt: number;
+  requireVerifiedKyc?: boolean;
   legs: DealLegInput[];
 }
 
@@ -64,6 +66,7 @@ export interface ScopedLegView {
   approvalThreshold: number;
   approvedBy: string[];
   terms: Record<string, string>;
+  encryptedTermsBlob?: string;
   stealthEnvelope?: StealthEnvelope;
   merkleLeaf: string;
   merkleProof: string[];

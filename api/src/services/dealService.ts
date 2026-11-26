@@ -267,6 +267,7 @@ export class DealService {
         approvalThreshold: leg.approvalThreshold,
         approvedBy: leg.approvedBy,
         terms: projectedTerms,
+        encryptedTermsBlob: leg.encryptedTermsBlob,
         stealthEnvelope: isActor ? leg.stealthEnvelope : undefined,
         merkleLeaf: leg.merkleLeaf,
         merkleProof: leg.merkleProof,
@@ -287,6 +288,61 @@ export class DealService {
       viewerAddress: viewer.actorAddress,
       viewerQieId: viewer.qieId,
       legs: scopedLegs,
+    };
+  }
+
+  listDealsForActor(
+    viewer: ApiKeyIdentity,
+    statusFilter?: string,
+    limit: number = 20,
+    offset: number = 0
+  ): { deals: DealRecord[]; total: number } {
+    const safeLimit = Math.min(Math.max(1, limit), 100);
+    const safeOffset = Math.max(0, offset);
+
+    const rows = statusFilter
+      ? (this.db
+          .prepare(`SELECT * FROM deals WHERE status = ? ORDER BY created_at DESC`)
+          .all(statusFilter) as Record<string, unknown>[])
+      : (this.db.prepare(`SELECT * FROM deals ORDER BY created_at DESC`).all() as Record<
+          string,
+          unknown
+        >[]);
+
+    const viewerLower = viewer.actorAddress.toLowerCase();
+    const authorized: DealRecord[] = [];
+
+    for (const row of rows) {
+      const dealId = row.deal_id as string;
+      const isOrig = (row.originator_address as string).toLowerCase() === viewerLower;
+      let hasLegAccess = isOrig;
+      if (!hasLegAccess) {
+        const legs = this.getAllStoredLegs(dealId);
+        hasLegAccess = legs.some(
+          (l) =>
+            l.actorAddress.toLowerCase() === viewerLower ||
+            l.approverAddresses.some((a) => a.toLowerCase() === viewerLower) ||
+            l.observerAddresses.some((a) => a.toLowerCase() === viewerLower)
+        );
+      }
+      if (hasLegAccess) {
+        authorized.push({
+          dealId,
+          dealIdBytes32: row.deal_id_bytes32 as string,
+          originatorAddress: row.originator_address as string,
+          originatorQieId: row.originator_qie_id as string,
+          dealRoot: row.deal_root as string,
+          totalAmountBaseUnits: isOrig ? (row.total_amount_base_units as string) : "REDACTED",
+          expiresAt: row.expires_at as number,
+          status: row.status as DealRecord["status"],
+          createdAt: row.created_at as string,
+        });
+      }
+    }
+
+    return {
+      deals: authorized.slice(safeOffset, safeOffset + safeLimit),
+      total: authorized.length,
     };
   }
 }

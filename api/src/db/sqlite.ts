@@ -51,6 +51,52 @@ export function createDatabase(dbPath: string): SqliteDb {
       PRIMARY KEY (actor_address, nonce)
     );
 
+    CREATE TABLE IF NOT EXISTS api_keys (
+      key_id TEXT PRIMARY KEY,
+      key_hash TEXT UNIQUE NOT NULL,
+      actor_address TEXT NOT NULL,
+      qie_id TEXT NOT NULL,
+      role TEXT NOT NULL,
+      revoked INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS webhooks (
+      webhook_id TEXT PRIMARY KEY,
+      owner_address TEXT NOT NULL,
+      url TEXT NOT NULL,
+      secret TEXT NOT NULL,
+      events_json TEXT NOT NULL,
+      active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS webhook_deliveries (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      webhook_id TEXT NOT NULL,
+      event_type TEXT NOT NULL,
+      payload_json TEXT NOT NULL,
+      status_code INTEGER,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      delivered INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS encrypted_notes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      deal_id_bytes32 TEXT NOT NULL,
+      leg_index INTEGER NOT NULL,
+      commitment TEXT NOT NULL,
+      encrypted_note TEXT NOT NULL,
+      tx_hash TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS chain_sync_cursor (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      last_block INTEGER NOT NULL DEFAULT 0
+    );
+
     CREATE TABLE IF NOT EXISTS audit_events (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       deal_id TEXT NOT NULL,

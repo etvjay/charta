@@ -2,11 +2,15 @@ import { verifyMessage } from "ethers";
 import type { FastifyRequest } from "fastify";
 import type { ApiKeyIdentity } from "../domain/types.js";
 import type { SqliteDb } from "../db/sqlite.js";
+import type { ApiKeyService, ManagedApiKey, OrgRole } from "./apiKeyService.js";
 
 const AUTH_MAX_AGE_MS = 5 * 60 * 1000;
 
 export class AuthError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    public readonly statusCode: number = 401
+  ) {
     super(message);
     this.name = "AuthError";
   }
@@ -14,9 +18,10 @@ export class AuthError extends Error {
 
 export function verifyDualFactorAuth(
   req: FastifyRequest,
-  apiKeys: Record<string, ApiKeyIdentity>,
-  db?: SqliteDb
-): ApiKeyIdentity {
+  keySource: ApiKeyService | Record<string, ApiKeyIdentity>,
+  db?: SqliteDb,
+  allowedRoles?: OrgRole[]
+): ManagedApiKey {
   const apiKey = req.headers["x-api-key"];
   const walletAddress = req.headers["x-wallet-address"];
   const signature = req.headers["x-wallet-signature"];
@@ -34,9 +39,25 @@ export function verifyDualFactorAuth(
     throw new AuthError("Missing dual-factor authentication headers");
   }
 
-  const keyRecord = apiKeys[apiKey];
+  let keyRecord: ManagedApiKey | null = null;
+  if ("resolveKey" in keySource && typeof keySource.resolveKey === "function") {
+    keyRecord = (keySource as ApiKeyService).resolveKey(apiKey);
+  } else {
+    const staticRec = (keySource as Record<string, ApiKeyIdentity>)[apiKey];
+    if (staticRec) {
+      keyRecord = {
+        keyId: "static",
+        actorAddress: staticRec.actorAddress,
+        qieId: staticRec.qieId,
+        role: "ORG_ADMIN",
+        revoked: false,
+        createdAt: "",
+      };
+    }
+  }
+
   if (!keyRecord) {
-    throw new AuthError("Invalid API key");
+    throw new AuthError("Invalid or revoked API key");
   }
 
   const timestamp = Number(timestampRaw);
@@ -73,6 +94,10 @@ export function verifyDualFactorAuth(
       nonce,
       Date.now()
     );
+  }
+
+  if (allowedRoles && !allowedRoles.includes(keyRecord.role)) {
+    throw new AuthError(`Forbidden: role ${keyRecord.role} lacks permission`, 403);
   }
 
   return keyRecord;
