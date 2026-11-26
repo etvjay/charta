@@ -3,7 +3,7 @@ import type { FastifyInstance } from "fastify";
 export const OPENAPI_SPEC = {
   openapi: "3.1.0",
   info: {
-    title: "QIE Scoped Multiparty Deal Sheet API",
+    title: "Charta — Zero-Leakage Multiparty Deal Settlement API",
     version: "1.0.0",
     description:
       "Canton-style role-scoped subtransaction views, M-of-N authority, ECDH stealth + Groth16 JoinSplit confidential QUSDC settlement, and ISO 20022 receipts on QIE V3.",

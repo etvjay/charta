@@ -1,7 +1,8 @@
-# PRODUCT.md — Scoped Multiparty Deal Sheet API (with Confidential Transfers)
+# PRODUCT.md — Charta (Zero-Leakage Multiparty Deal Settlement on QIE)
 
 ## 1. Product Identity & Hackathon Alignment
-- **Title:** Scoped Multiparty Deal Sheet API
+- **Name:** **Charta**
+- **Title:** Charta — Zero-Leakage Multiparty Deal Settlement on QIE
 - **Tagline:** Coordinate multi-party B2B deals on one shared transaction without leaking margins, pricing, or unrelated terms to the wrong counterparty.
 - **Primary Track:** **Commerce & Real World** (QIE Hackathon 3.0 · Mainnet Edition)
 - **Secondary Track:** **DeFi & Financial Infrastructure**

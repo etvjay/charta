@@ -1,7 +1,7 @@
 {
   "name": "@qie/scoped-deal-sdk",
   "version": "0.1.0",
-  "description": "TypeScript Business SDK for QIE Scoped Multiparty Deal Sheet API & Confidential Vault",
+  "description": "Charta TypeScript SDK — Zero-leakage multiparty deal settlement on QIE",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

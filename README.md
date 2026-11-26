@@ -1,4 +1,4 @@
-# QIE Scoped Deal Sheet & Confidential Settlement API
+# Charta — Zero-Leakage Multiparty Deal Settlement on QIE
 
 Built for **QIE Hackathon 3.0 (Mainnet Edition)** — **Commerce & Real World** / **DeFi & Financial Infrastructure**.
 
