@@ -66,3 +66,9 @@ forge verify-contract <VAULT_ADDR> src/ConfidentialDealVault.sol:ConfidentialDea
   --chain-id 1990 --verifier blockscout --verifier-url https://mainnet.qie.digital/api/ \
   --constructor-args "$(cast abi-encode 'constructor(address)' 0x3F43DA82eC9A4f5285F10FaF1F26EcA7319E5DA5)" --watch
 ```
+
+## Live Testnet (`1983`) Deployment (Blockscout Verified)
+- **`MockQUSDC` (Testnet Only, 6 dec):** `0xc50fEcd59F93458C296103aE69c8Ef88737e2586`
+- **`ConfidentialDealVault`:** `0xcF3b8e9B837D4dDb49eBC0f5aFD2597f0a4f5097`
+- **`Groth16Verifier`:** `0x9DD950E5982E8baa0A09A212135C99eb6225e24D`
+- **`ZKDealVerifierAdapter`:** `0x0DF2bb94d8F079514c37a736D1b7AbE75D3Fc03C`
