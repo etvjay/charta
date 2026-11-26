@@ -23,6 +23,7 @@ const VAULT_ABI = [
   "function grantMandate(bytes32 dealId, address actor, uint256 legMask, uint256 maxAmount, uint64 expiresAt) external",
   "function approveLeg(bytes32 dealId, uint8 legIndex) external",
   "function claimToStealth(bytes32 dealId, uint8 legIndex, address stealthAddress, uint256 amount, bytes32 salt) external",
+  "function claimToStealthBySig(bytes32 dealId, uint8 legIndex, address stealthAddress, uint256 amount, bytes32 salt, address actor, uint256 deadline, bytes signature) external",
   "function isNullifierSpent(bytes32 nullifier) external view returns (bool)",
 ];
 
@@ -172,21 +173,49 @@ async function main() {
     const supView = await supRes.json();
     console.log(`   Supplier GET /view -> HTTP ${supRes.status}, visible legs: ${supView.legs.length}, internalMargin: ${supView.legs[0].terms.internalMargin}`);
 
-    console.log("7. Supplier approves leg 0 & executes confidential claimToStealth on-chain...");
+    console.log("7. Supplier approves leg 0 & neutral relayer executes claimToStealthBySig on-chain...");
     const vaultSup = new Contract(vaultAddr, VAULT_ABI, new NonceManager(supWallet));
     await (await vaultSup.approveLeg(deal.dealIdBytes32, 0)).wait();
     const env = supView.legs[0].stealthEnvelope;
-    const claimTx = await vaultSup.claimToStealth(
+    const deadline = Math.floor(Date.now() / 1000) + 3600;
+    const sig = await supWallet.signTypedData(
+      { name: "ConfidentialDealVault", version: "1", chainId: 1983, verifyingContract: vaultAddr },
+      {
+        ClaimToStealth: [
+          { name: "dealId", type: "bytes32" },
+          { name: "legIndex", type: "uint8" },
+          { name: "stealthAddress", type: "address" },
+          { name: "amount", type: "uint256" },
+          { name: "salt", type: "bytes32" },
+          { name: "actor", type: "address" },
+          { name: "deadline", type: "uint256" },
+        ],
+      },
+      {
+        dealId: deal.dealIdBytes32,
+        legIndex: 0,
+        stealthAddress: env.stealthAddress,
+        amount: BigInt(supView.legs[0].amountBaseUnits),
+        salt: env.salt,
+        actor: supWallet.address,
+        deadline,
+      }
+    );
+    const vaultRelayer = new Contract(vaultAddr, VAULT_ABI, new NonceManager(outWallet));
+    const claimTx = await vaultRelayer.claimToStealthBySig(
       deal.dealIdBytes32,
       0,
       env.stealthAddress,
       BigInt(supView.legs[0].amountBaseUnits),
-      env.salt
+      env.salt,
+      supWallet.address,
+      deadline,
+      sig
     );
     const claimReceipt = await claimTx.wait();
     const stealthBal = await tokenOrig.balanceOf(env.stealthAddress);
     const nullifierSpent = await vaultOrig.isNullifierSpent(env.nullifier);
-    console.log(`   Claim Tx Hash: ${claimReceipt.hash}`);
+    console.log(`   Relayed Claim Tx Hash: ${claimReceipt.hash} (msg.sender=${outWallet.address}, NOT supplier)`);
     console.log(`   Stealth Address (${env.stealthAddress}) Balance: ${stealthBal} (10000.000000 QUSDC)`);
     console.log(`   Nullifier Spent: ${nullifierSpent}`);
 

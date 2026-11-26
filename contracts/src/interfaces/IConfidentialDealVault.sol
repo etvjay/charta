@@ -42,6 +42,8 @@ interface IConfidentialDealVault {
     error NullifierAlreadySpent();
     error ZKVerifierNotSet();
     error InvalidZKProof();
+    error InvalidSignature();
+    error SignatureExpired();
     error TransferFailed();
     error ReentrancyBlocked();
 
@@ -122,6 +124,17 @@ interface IConfidentialDealVault {
         address stealthAddress,
         uint256 amount,
         bytes32 salt
+    ) external;
+
+    function claimToStealthBySig(
+        bytes32 dealId,
+        uint8 legIndex,
+        address stealthAddress,
+        uint256 amount,
+        bytes32 salt,
+        address actor,
+        uint256 deadline,
+        bytes calldata signature
     ) external;
 
     function transferConfidentialNote(

@@ -18,6 +18,17 @@ contract ConfidentialDealVault is IConfidentialDealVault {
     address public immutable admin;
     IZKVerifier public zkVerifier;
 
+    bytes32 public constant CLAIM_TYPEHASH = keccak256(
+        "ClaimToStealth(bytes32 dealId,uint8 legIndex,address stealthAddress,uint256 amount,bytes32 salt,address actor,uint256 deadline)"
+    );
+    bytes32 private constant EIP712_DOMAIN_TYPEHASH = keccak256(
+        "EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"
+    );
+    bytes32 private constant NAME_HASH = keccak256("ConfidentialDealVault");
+    bytes32 private constant VERSION_HASH = keccak256("1");
+    uint256 private constant SECP256K1_HALF_N =
+        0x7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF5D576E7357A4501DDFE92F46681B20A0;
+
     uint256 private _locked = 1;
 
     mapping(bytes32 => Deal) private _deals;
@@ -152,19 +163,73 @@ contract ConfidentialDealVault is IConfidentialDealVault {
         uint256 amount,
         bytes32 salt
     ) external nonReentrant {
+        _executeStealthClaim(dealId, legIndex, stealthAddress, amount, salt, msg.sender);
+    }
+
+    /// @inheritdoc IConfidentialDealVault
+    function claimToStealthBySig(
+        bytes32 dealId,
+        uint8 legIndex,
+        address stealthAddress,
+        uint256 amount,
+        bytes32 salt,
+        address actor,
+        uint256 deadline,
+        bytes calldata signature
+    ) external nonReentrant {
+        if (block.timestamp > deadline) revert SignatureExpired();
+        if (actor == address(0)) revert InvalidSignature();
+
+        bytes32 structHash = keccak256(
+            abi.encode(CLAIM_TYPEHASH, dealId, legIndex, stealthAddress, amount, salt, actor, deadline)
+        );
+        bytes32 digest = keccak256(abi.encodePacked("\x19\x01", DOMAIN_SEPARATOR(), structHash));
+        if (_recoverSigner(digest, signature) != actor) revert InvalidSignature();
+
+        _executeStealthClaim(dealId, legIndex, stealthAddress, amount, salt, actor);
+    }
+
+    function DOMAIN_SEPARATOR() public view returns (bytes32) {
+        return keccak256(
+            abi.encode(EIP712_DOMAIN_TYPEHASH, NAME_HASH, VERSION_HASH, block.chainid, address(this))
+        );
+    }
+
+    function _executeStealthClaim(
+        bytes32 dealId,
+        uint8 legIndex,
+        address stealthAddress,
+        uint256 amount,
+        bytes32 salt,
+        address actor
+    ) internal {
         if (stealthAddress == address(0)) revert InvalidRecipient();
         if (amount == 0) revert InvalidAmount();
 
         bytes32 commitment = keccak256(abi.encode(dealId, legIndex, stealthAddress, amount, salt));
         bytes32 nullifier = keccak256(abi.encode(commitment, stealthAddress));
 
-        Deal storage deal = _consumeNoteAndMandate(dealId, legIndex, commitment, nullifier, amount);
+        Deal storage deal = _consumeNoteAndMandate(dealId, legIndex, commitment, nullifier, amount, actor);
 
         deal.remainingBalance -= amount;
         bool ok = settlementToken.transfer(stealthAddress, amount);
         if (!ok) revert TransferFailed();
 
         emit ConfidentialReceiptAnchored(dealId, legIndex, nullifier, deal.dealRoot, amount);
+    }
+
+    function _recoverSigner(bytes32 digest, bytes calldata sig) internal pure returns (address) {
+        if (sig.length != 65) return address(0);
+        bytes32 r;
+        bytes32 s;
+        uint8 v;
+        assembly {
+            r := calldataload(sig.offset)
+            s := calldataload(add(sig.offset, 32))
+            v := byte(0, calldataload(add(sig.offset, 64)))
+        }
+        if (uint256(s) > SECP256K1_HALF_N || (v != 27 && v != 28)) return address(0);
+        return ecrecover(digest, v, r, s);
     }
 
     /// @inheritdoc IConfidentialDealVault
@@ -203,7 +268,7 @@ contract ConfidentialDealVault is IConfidentialDealVault {
                 abi.encode(dealId, legIndex, currentRecipient, inputAmount, inputSalt)
             );
             bytes32 nullifier = keccak256(abi.encode(inCommitment, currentRecipient));
-            _consumeNoteAndMandate(dealId, legIndex, inCommitment, nullifier, 0);
+            _consumeNoteAndMandate(dealId, legIndex, inCommitment, nullifier, 0, msg.sender);
         }
 
         for (uint256 i = 0; i < outputRecipients.length; ++i) {
@@ -249,7 +314,7 @@ contract ConfidentialDealVault is IConfidentialDealVault {
         }
         if (!zkVerifier.verifyProof(proof, publicInputs)) revert InvalidZKProof();
 
-        Deal storage deal = _consumeNoteAndMandate(dealId, legIndex, commitment, nullifier, amount);
+        Deal storage deal = _consumeNoteAndMandate(dealId, legIndex, commitment, nullifier, amount, msg.sender);
 
         deal.remainingBalance -= amount;
         bool ok = settlementToken.transfer(stealthAddress, amount);
@@ -300,7 +365,8 @@ contract ConfidentialDealVault is IConfidentialDealVault {
         uint8 legIndex,
         bytes32 commitment,
         bytes32 nullifier,
-        uint256 spendAmount
+        uint256 spendAmount,
+        address actor
     ) internal returns (Deal storage deal) {
         deal = _requireActiveDeal(dealId);
         if (legIndex >= deal.legCount) revert InvalidLegIndex();
@@ -314,7 +380,7 @@ contract ConfidentialDealVault is IConfidentialDealVault {
 
         AuthorityMandate storage mandate = _requireValidMandate(
             dealId,
-            msg.sender,
+            actor,
             legIndex,
             spendAmount
         );

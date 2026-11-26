@@ -337,4 +337,100 @@ contract ConfidentialDealVaultTest is Test {
         assertEq(vault.getDeal(DEAL_ID).remainingBalance, 0);
         assertTrue(vault.getDeal(DEAL_ID).cancelled);
     }
+
+    function _signClaim(
+        uint256 pk,
+        bytes32 dealId,
+        uint8 legIndex,
+        address recipient,
+        uint256 amount,
+        bytes32 salt,
+        address actor,
+        uint256 deadline
+    ) internal view returns (bytes memory) {
+        bytes32 structHash = keccak256(
+            abi.encode(vault.CLAIM_TYPEHASH(), dealId, legIndex, recipient, amount, salt, actor, deadline)
+        );
+        bytes32 digest = keccak256(abi.encodePacked("\x19\x01", vault.DOMAIN_SEPARATOR(), structHash));
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(pk, digest);
+        return abi.encodePacked(r, s, v);
+    }
+
+    function test_ClaimToStealthBySig_RelayerSubmitsWithoutLinkingActorMsgSender() public {
+        uint256 supPk = 0xA11CE;
+        address supAddr = vm.addr(supPk);
+        address relayer = makeAddr("neutralRelayer");
+
+        uint256 totalAmount = 10_000 * 1e6;
+        bytes32 dealId = keccak256("DEAL-RELAY-001");
+        {
+            uint64 expiresAt = uint64(block.timestamp + 7 days);
+            bytes32[] memory commitments = new bytes32[](1);
+            commitments[0] = _commitment(dealId, 0, stealthOut, totalAmount, SALT_0);
+            uint8[] memory thresholds = new uint8[](1);
+            thresholds[0] = 1;
+
+            vm.startPrank(originator);
+            qusdc.approve(address(vault), totalAmount);
+            vault.createAndFundDeal(dealId, DEAL_ROOT, totalAmount, expiresAt, commitments, thresholds);
+            vault.grantMandate(dealId, supAddr, 1 << 0, totalAmount, expiresAt);
+            vm.stopPrank();
+        }
+
+        vm.prank(supAddr);
+        vault.approveLeg(dealId, 0);
+
+        uint256 deadline = block.timestamp + 1 hours;
+        bytes memory sig = _signClaim(supPk, dealId, 0, stealthOut, totalAmount, SALT_0, supAddr, deadline);
+
+        // Neutral relayer submits; supAddr is NOT msg.sender
+        vm.prank(relayer);
+        vault.claimToStealthBySig(dealId, 0, stealthOut, totalAmount, SALT_0, supAddr, deadline, sig);
+
+        assertEq(qusdc.balanceOf(stealthOut), totalAmount);
+
+        // Replay must revert with NullifierAlreadySpent
+        vm.prank(relayer);
+        vm.expectRevert(IConfidentialDealVault.NullifierAlreadySpent.selector);
+        vault.claimToStealthBySig(dealId, 0, stealthOut, totalAmount, SALT_0, supAddr, deadline, sig);
+    }
+
+    function test_ClaimToStealthBySig_RevertsOnExpiredDeadlineOrWrongSigner() public {
+        uint256 supPk = 0xA11CE;
+        address supAddr = vm.addr(supPk);
+        address relayer = makeAddr("neutralRelayer");
+
+        uint256 totalAmount = 10_000 * 1e6;
+        bytes32 dealId = keccak256("DEAL-RELAY-002");
+        {
+            uint64 expiresAt = uint64(block.timestamp + 7 days);
+            bytes32[] memory commitments = new bytes32[](1);
+            commitments[0] = _commitment(dealId, 0, stealthOut, totalAmount, SALT_0);
+            uint8[] memory thresholds = new uint8[](1);
+            thresholds[0] = 1;
+
+            vm.startPrank(originator);
+            qusdc.approve(address(vault), totalAmount);
+            vault.createAndFundDeal(dealId, DEAL_ROOT, totalAmount, expiresAt, commitments, thresholds);
+            vault.grantMandate(dealId, supAddr, 1 << 0, totalAmount, expiresAt);
+            vm.stopPrank();
+        }
+
+        vm.prank(supAddr);
+        vault.approveLeg(dealId, 0);
+
+        uint256 deadline = block.timestamp + 60;
+        bytes memory badSig = _signClaim(0xBAD, dealId, 0, stealthOut, totalAmount, SALT_0, supAddr, deadline);
+
+        vm.prank(relayer);
+        vm.expectRevert(IConfidentialDealVault.InvalidSignature.selector);
+        vault.claimToStealthBySig(dealId, 0, stealthOut, totalAmount, SALT_0, supAddr, deadline, badSig);
+
+        vm.warp(deadline + 1);
+        bytes memory expiredSig = _signClaim(supPk, dealId, 0, stealthOut, totalAmount, SALT_0, supAddr, deadline);
+
+        vm.prank(relayer);
+        vm.expectRevert(IConfidentialDealVault.SignatureExpired.selector);
+        vault.claimToStealthBySig(dealId, 0, stealthOut, totalAmount, SALT_0, supAddr, deadline, expiredSig);
+    }
 }
