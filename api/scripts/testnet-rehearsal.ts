@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
-import { Contract, JsonRpcProvider, Wallet, computeAddress, keccak256, toUtf8Bytes } from "ethers";
+import { AbiCoder, Contract, JsonRpcProvider, Wallet, computeAddress, keccak256, toBeHex, toUtf8Bytes } from "ethers";
+import * as snarkjs from "snarkjs";
+import { buildPoseidon } from "circomlibjs";
 import { buildApp } from "../src/app.js";
 import { EvmRelayerAdapter, pollVaultEvents } from "../src/adapters/evmRelayerAdapter.js";
 import type { ChainSyncService } from "../src/services/chainSyncService.js";
@@ -230,10 +232,139 @@ async function main() {
     if (report.status !== "SETTLED") {
       throw new Error(`Expected synced deal status SETTLED, got ${String(report.status)}`);
     }
+
+    // 10. Live Groth16 JoinSplit Confidential Split (25.00 -> 15.00 + 10.00) on Testnet 1983
+    const SNARK_FIELD = 21888242871839275222246405745257275088548364400416034343698204186575808495617n;
+    let jsDealId = "";
+    let jsDealIdBytes32 = "";
+    for (let i = 0; i < 100; i++) {
+      const candidate = `CHARTA-JS-${Date.now()}-${i}`;
+      const h = keccak256(toUtf8Bytes(candidate));
+      if (BigInt(h) < SNARK_FIELD) {
+        jsDealId = candidate;
+        jsDealIdBytes32 = h;
+        break;
+      }
+    }
+    if (!jsDealId) throw new Error("Failed to find field-compatible dealId");
+
+    const poseidon = await buildPoseidon();
+    const F = poseidon.F;
+    const pHash = (arr: bigint[]): bigint => BigInt(F.toString(poseidon(arr)));
+
+    const dealIdField = BigInt(jsDealIdBytes32);
+    const inStealthAddr = BigInt(leg.stealthEnvelope.stealthAddress);
+    const inAmount = 25_000_000n;
+    const inSalt = 111111n;
+    const inSecret = 222222n;
+    const inCommitment = pHash([dealIdField, 0n, inStealthAddr, inAmount, inSalt]);
+    const inNullifier = pHash([inCommitment, inSecret]);
+
+    const outAmount0 = 15_000_000n;
+    const outStealth0 = BigInt(Wallet.createRandom().address);
+    const outSalt0 = 333333n;
+    const outCommitment0 = pHash([dealIdField, 0n, outStealth0, outAmount0, outSalt0]);
+
+    const outAmount1 = 10_000_000n;
+    const outStealth1 = BigInt(Wallet.createRandom().address);
+    const outSalt1 = 444444n;
+    const outCommitment1 = pHash([dealIdField, 0n, outStealth1, outAmount1, outSalt1]);
+
+    await origClient.createDeal({
+      dealId: jsDealId,
+      expiresAt,
+      legs: [
+        {
+          legIndex: 0,
+          title: "JoinSplit Confidential Note",
+          actorQieId: "supplier.qie",
+          observerAddresses: [],
+          amountBaseUnits: inAmount.toString(),
+          approvalThreshold: 1,
+          approverAddresses: [deployer.address],
+          terms: { mode: "joinsplit-groth16" },
+          redactedFieldsForActor: [],
+          redactedFieldsForObserver: [],
+        },
+      ],
+    });
+
+    const jsApproveTx = await qusdc.approve(VAULT_ADDRESS, inAmount);
+    await jsApproveTx.wait();
+    const jsFundTx = await vault.createAndFundDeal(
+      jsDealIdBytes32,
+      created.dealRoot,
+      inAmount,
+      expiresAt,
+      [toBeHex(inCommitment, 32)],
+      [1]
+    );
+    await jsFundTx.wait();
+    const jsm1 = await vault.grantMandate(jsDealIdBytes32, deployer.address, 1n, inAmount, expiresAt);
+    await jsm1.wait();
+    const jsm2 = await vault.grantMandate(jsDealIdBytes32, supplier.address, 1n, inAmount, expiresAt);
+    await jsm2.wait();
+    const jsAppTx = await vault.approveLeg(jsDealIdBytes32, 0);
+    await jsAppTx.wait();
+
+    const { proof } = await snarkjs.groth16.fullProve(
+      {
+        dealId: dealIdField.toString(),
+        legIndex: "0",
+        inCommitment: inCommitment.toString(),
+        inNullifier: inNullifier.toString(),
+        outCommitment0: outCommitment0.toString(),
+        outCommitment1: outCommitment1.toString(),
+        inAmount: inAmount.toString(),
+        inStealthAddr: inStealthAddr.toString(),
+        inSalt: inSalt.toString(),
+        inSecret: inSecret.toString(),
+        outAmount0: outAmount0.toString(),
+        outStealthAddr0: outStealth0.toString(),
+        outSalt0: outSalt0.toString(),
+        outAmount1: outAmount1.toString(),
+        outStealthAddr1: outStealth1.toString(),
+        outSalt1: outSalt1.toString(),
+      },
+      "../circuits/build/joinsplit_js/joinsplit.wasm",
+      "../circuits/build/joinsplit_final.zkey"
+    );
+
+    const pA = [BigInt(proof.pi_a[0]), BigInt(proof.pi_a[1])];
+    const pB = [
+      [BigInt(proof.pi_b[0][1]), BigInt(proof.pi_b[0][0])],
+      [BigInt(proof.pi_b[1][1]), BigInt(proof.pi_b[1][0])],
+    ];
+    const pC = [BigInt(proof.pi_c[0]), BigInt(proof.pi_c[1])];
+    const encodedProof = AbiCoder.defaultAbiCoder().encode(
+      ["uint256[2]", "uint256[2][2]", "uint256[2]"],
+      [pA, pB, pC]
+    );
+
+    const enc0 = encryptEnvelope(
+      supplier.signingKey.publicKey,
+      JSON.stringify({ amount: outAmount0.toString(), salt: outSalt0.toString() })
+    );
+    const enc1 = encryptEnvelope(
+      decrypted.signingKey.publicKey,
+      JSON.stringify({ amount: outAmount1.toString(), salt: outSalt1.toString() })
+    );
+
+    const jsRes = await supClient.relayJoinSplit(jsDealId, {
+      legIndex: 0,
+      inCommitment: toBeHex(inCommitment, 32),
+      inNullifier: toBeHex(inNullifier, 32),
+      outCommitments: [toBeHex(outCommitment0, 32), toBeHex(outCommitment1, 32)],
+      encryptedNotes: [enc0, enc1],
+      proof: encodedProof,
+    });
+    const syncJs = await pollVaultEvents(RPC_URL, VAULT_ADDRESS, syncSvc);
+    console.log("10. Live Groth16 JoinSplit tx:", jsRes.txHash, "| Synced:", syncJs);
     console.log("REHEARSAL_SUCCESS");
   } finally {
     await app.close();
   }
+  process.exit(0);
 }
 
 main().catch((err) => {
