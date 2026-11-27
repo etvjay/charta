@@ -10,11 +10,11 @@ import type {
 const VAULT_ABI = [
   "function claimToStealthBySig(bytes32 dealId, uint8 legIndex, address stealthAddress, uint256 amount, bytes32 salt, address actor, uint256 deadline, bytes signature) external",
   "function transferConfidentialNoteWithZKProof(bytes32 dealId, uint8 legIndex, bytes32 inCommitment, bytes32 inNullifier, bytes32[2] outCommitments, bytes[2] encryptedNotes, bytes proof) external",
-  "event DealFunded(bytes32 indexed dealId, address indexed originator, bytes32 dealRoot, uint256 totalAmount, uint64 expiresAt)",
-  "event LegApproved(bytes32 indexed dealId, uint8 indexed legIndex, address indexed approver, uint8 approvalCount)",
-  "event NoteSpent(bytes32 indexed dealId, uint8 indexed legIndex, bytes32 indexed nullifier)",
-  "event DealRefunded(bytes32 indexed dealId, address indexed originator, uint256 refundedAmount)",
-  "event ConfidentialNoteTransferred(bytes32 indexed dealId, uint8 indexed legIndex, bytes32 indexed inNullifier, bytes32[2] outCommitments, bytes[2] encryptedNotes)",
+  "event DealFunded(bytes32 indexed dealId, address indexed originator, bytes32 indexed dealRoot, uint256 totalFunded, uint8 legCount, uint64 expiresAt)",
+  "event LegApproved(bytes32 indexed dealId, uint8 indexed legIndex, address indexed signer, uint8 approvalCount, uint8 threshold)",
+  "event NoteSpent(bytes32 indexed dealId, uint8 indexed legIndex, bytes32 indexed commitment, bytes32 nullifier)",
+  "event EncryptedNoteCreated(bytes32 indexed dealId, uint8 indexed legIndex, bytes32 indexed commitment, bytes encryptedNote)",
+  "event DealRefunded(bytes32 indexed dealId, address indexed originator, uint256 amount)",
 ];
 
 export class EvmRelayerAdapter implements IRelayerAdapter {
@@ -99,7 +99,7 @@ export async function pollVaultEvents(
       batch.legApproved.push({
         dealIdBytes32: String(parsed.args.dealId),
         legIndex: Number(parsed.args.legIndex),
-        signer: String(parsed.args.approver),
+        signer: String(parsed.args.signer),
       });
     } else if (parsed.name === "NoteSpent") {
       batch.noteSpent.push({
@@ -110,20 +110,14 @@ export async function pollVaultEvents(
       });
     } else if (parsed.name === "DealRefunded") {
       batch.dealRefunded.push({ dealIdBytes32: String(parsed.args.dealId), txHash });
-    } else if (parsed.name === "ConfidentialNoteTransferred") {
-      const dealIdBytes32 = String(parsed.args.dealId);
-      const legIndex = Number(parsed.args.legIndex);
-      const outCommitments = parsed.args.outCommitments as [string, string];
-      const encryptedNotes = parsed.args.encryptedNotes as [string, string];
-      for (let i = 0; i < 2; i++) {
-        batch.encryptedNotes.push({
-          dealIdBytes32,
-          legIndex,
-          commitment: String(outCommitments[i]),
-          encryptedNote: String(encryptedNotes[i]),
-          txHash,
-        });
-      }
+    } else if (parsed.name === "EncryptedNoteCreated") {
+      batch.encryptedNotes.push({
+        dealIdBytes32: String(parsed.args.dealId),
+        legIndex: Number(parsed.args.legIndex),
+        commitment: String(parsed.args.commitment),
+        encryptedNote: String(parsed.args.encryptedNote),
+        txHash,
+      });
     }
   }
 
