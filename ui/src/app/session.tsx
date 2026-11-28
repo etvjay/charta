@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Signer } from "ethers";
 import {
   ChartaClient,
@@ -58,6 +58,11 @@ export interface Session {
   chainOps: ChainOps;
   now(): number;
   loadDeal(dealId: string, force?: boolean): Promise<ScopedDealView>;
+  known: string[];
+  remember(dealId: string): void;
+  views: Record<string, ScopedDealView>;
+  walletChainId: number | null;
+  switchWalletNetwork(): Promise<void>;
 }
 
 async function defaultConnectWallet(): Promise<Signer> {
@@ -88,10 +93,34 @@ export function SessionProvider({
   const [signer, setSigner] = useState<Signer | null>(initial?.signer ?? null);
   const [address, setAddress] = useState(initial?.address ?? "");
   const [views, setViews] = useState<Record<string, ScopedDealView>>({});
+  const [known, setKnown] = useState<string[]>([]);
+  const [walletChainId, setWalletChainId] = useState<number | null>(null);
   const viewsRef = useRef(views);
   viewsRef.current = views;
 
   const client = useCallback(() => makeClient({ baseUrl, apiKey, signer: signer as Signer }), [makeClient, baseUrl, apiKey, signer]);
+
+  const remember = useCallback((id: string) => setKnown((k) => (k.includes(id) ? k : [...k, id])), []);
+
+  const readWalletChain = useCallback(async () => {
+    try {
+      const net = await signer?.provider?.getNetwork();
+      setWalletChainId(net ? Number(net.chainId) : null);
+    } catch {
+      setWalletChainId(null);
+    }
+  }, [signer]);
+
+  useEffect(() => {
+    void readWalletChain();
+  }, [readWalletChain, chain.chainId]);
+
+  const switchWalletNetwork = useCallback(async () => {
+    const provider = signer?.provider as { send?: (m: string, p: unknown[]) => Promise<unknown> } | null | undefined;
+    if (!provider?.send) throw new Error("This wallet cannot switch networks from here. Switch in the wallet.");
+    await provider.send("wallet_switchEthereumChain", [{ chainId: "0x" + chain.chainId.toString(16) }]);
+    await readWalletChain();
+  }, [signer, chain.chainId, readWalletChain]);
 
   const connect = useCallback(async () => {
     const s = await connectWallet();
@@ -105,6 +134,7 @@ export function SessionProvider({
       if (cached && !force) return cached;
       const view = await client().getView(dealId);
       setViews((v) => ({ ...v, [dealId]: view }));
+      setKnown((k) => (k.includes(dealId) ? k : [...k, dealId]));
       return view;
     },
     [client]
@@ -131,8 +161,13 @@ export function SessionProvider({
       chainOps,
       now,
       loadDeal,
+      known,
+      remember,
+      views,
+      walletChainId,
+      switchWalletNetwork,
     }),
-    [baseUrl, apiKey, network, chain, signer, address, connect, client, chainOps, now, loadDeal]
+    [baseUrl, apiKey, network, chain, signer, address, connect, client, chainOps, now, loadDeal, known, remember, views, walletChainId, switchWalletNetwork]
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

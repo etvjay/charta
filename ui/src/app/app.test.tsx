@@ -107,7 +107,7 @@ describe("layout", () => {
     mount("/app");
     expect(screen.getByText(/0xAbC0…0001/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "New deal" })).toHaveAttribute("href", "/app/deals/new");
-    expect(screen.getByRole("link", { name: "Open deal" })).toHaveAttribute("href", "/app");
+    expect(screen.getByRole("link", { name: "Deals" })).toHaveAttribute("href", "/app");
   });
 });
 
@@ -145,6 +145,7 @@ describe("new deal page", () => {
   it("creates the deal, funds it, and links to the deal page", async () => {
     const user = userEvent.setup();
     const { client, chainOps } = mount("/app/deals/new");
+    await user.click(screen.getByRole("button", { name: "Edit as JSON" }));
     const box = screen.getByLabelText("Deal JSON");
     await user.clear(box);
     await user.click(box);
@@ -159,6 +160,7 @@ describe("new deal page", () => {
   it("rejects invalid JSON without calling the API", async () => {
     const user = userEvent.setup();
     const { client } = mount("/app/deals/new");
+    await user.click(screen.getByRole("button", { name: "Edit as JSON" }));
     const box = screen.getByLabelText("Deal JSON");
     await user.clear(box);
     await user.click(box);
@@ -172,12 +174,113 @@ describe("new deal page", () => {
     const user = userEvent.setup();
     const { client, chainOps } = mount("/app/deals/new");
     chainOps.fundDeal.mockRejectedValueOnce(new Error("user rejected"));
+    await user.click(screen.getByRole("button", { name: "Edit as JSON" }));
     await user.click(screen.getByRole("button", { name: "Create and fund" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(/user rejected/);
     await user.click(screen.getByRole("button", { name: "Retry fund" }));
     expect(chainOps.fundDeal).toHaveBeenCalledTimes(2);
     expect(client.createDeal).toHaveBeenCalledTimes(1);
     expect(await screen.findByText(/0xfundtx/)).toBeInTheDocument();
+  });
+});
+
+describe("new deal form", () => {
+  const KEY = "0x04" + "ab".repeat(64);
+  const SUP = "0x" + "11".repeat(20);
+  const APP = "0x" + "22".repeat(20);
+
+  async function fill(user: ReturnType<typeof userEvent.setup>) {
+    await user.type(screen.getByLabelText("Title"), "Pallets");
+    await user.type(screen.getByLabelText("Supplier wallet"), SUP);
+    await user.type(screen.getByLabelText("Supplier spending key"), KEY);
+    await user.type(screen.getByLabelText("Amount (QUSDC)"), "42.5");
+    await user.type(screen.getByLabelText("Approver wallets"), APP);
+  }
+
+  it("builds the payload from the form fields", async () => {
+    const user = userEvent.setup();
+    const { client, chainOps } = mount("/app/deals/new");
+    await fill(user);
+    await user.click(screen.getByRole("button", { name: "Create and fund" }));
+    expect(client.createDeal).toHaveBeenCalledWith(
+      expect.objectContaining({ legs: [expect.objectContaining({ title: "Pallets", actorAddress: SUP, amountBaseUnits: "42500000", approverAddresses: [APP] })] }),
+      expect.stringMatching(/^charta-/)
+    );
+    expect(chainOps.fundDeal).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a field error and does not call the API", async () => {
+    const user = userEvent.setup();
+    const { client } = mount("/app/deals/new");
+    await user.click(screen.getByRole("button", { name: "Create and fund" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Leg 1: enter a title/);
+    expect(client.createDeal).not.toHaveBeenCalled();
+  });
+
+  it("adds and removes legs", async () => {
+    const user = userEvent.setup();
+    mount("/app/deals/new");
+    await user.click(screen.getByRole("button", { name: "Add leg" }));
+    expect(screen.getAllByLabelText("Title")).toHaveLength(2);
+    await user.click(screen.getByRole("button", { name: "Remove leg 2" }));
+    expect(screen.getAllByLabelText("Title")).toHaveLength(1);
+  });
+
+  it("carries the form into the JSON editor", async () => {
+    const user = userEvent.setup();
+    mount("/app/deals/new");
+    await fill(user);
+    await user.click(screen.getByRole("button", { name: "Edit as JSON" }));
+    expect((screen.getByLabelText("Deal JSON") as HTMLTextAreaElement).value).toContain('"amountBaseUnits": "42500000"');
+  });
+
+  it("remembers the created deal in the deals list", async () => {
+    const user = userEvent.setup();
+    mount("/app/deals/new");
+    await user.click(screen.getByRole("button", { name: "Edit as JSON" }));
+    await user.click(screen.getByRole("button", { name: "Create and fund" }));
+    await screen.findByText(/0xfundtx/);
+    await user.click(screen.getByRole("link", { name: "Deals" }));
+    expect(within(screen.getByRole("list", { name: "Deals in this session" })).getByRole("link", { name: "deal-1" })).toBeInTheDocument();
+  });
+});
+
+describe("sidebar", () => {
+  it("switches the preset from the sidebar", async () => {
+    const user = userEvent.setup();
+    mount("/app");
+    await user.click(screen.getByRole("button", { name: "Mainnet" }));
+    expect(screen.getByText("QIE Mainnet (1990)")).toBeInTheDocument();
+    expect(screen.getByText(/moves real QUSDC/)).toBeInTheDocument();
+  });
+
+  it("warns when the wallet is on another chain and switches it", async () => {
+    const user = userEvent.setup();
+    const send = vi.fn(async (_m: string, _p: unknown[]) => null);
+    let chainId = 1n;
+    const provider = { getNetwork: async () => ({ chainId }), send: async (m: string, p: unknown[]) => { chainId = 1983n; return send(m, p); } };
+    const wrongSigner = { ...(signer as object), provider } as never;
+    const client = { getView: vi.fn(), createDeal: vi.fn(), relayClaim: vi.fn(), getReceipt: vi.fn() };
+    const router = createMemoryRouter(
+      [{ path: "/app", element: (<SessionProvider makeClient={() => client as never} initial={{ baseUrl: "http://x", apiKey: "k", signer: wrongSigner, address: ADDR }}><AppLayout /></SessionProvider>), children: appChildren }],
+      { initialEntries: ["/app"] }
+    );
+    render(<RouterProvider router={router} />);
+    expect(await screen.findByRole("status")).toHaveTextContent(/chain 1/);
+    await user.click(screen.getByRole("button", { name: "Switch wallet network" }));
+    expect(send).toHaveBeenCalledWith("wallet_switchEthereumChain", [{ chainId: "0x7bf" }]);
+    await vi.waitFor(() => expect(screen.queryByRole("status")).not.toBeInTheDocument());
+  });
+});
+
+describe("explorer links", () => {
+  it("links the funding tx to the explorer for the selected network", async () => {
+    const user = userEvent.setup();
+    mount("/app/deals/new");
+    await user.click(screen.getByRole("button", { name: "Edit as JSON" }));
+    await user.click(screen.getByRole("button", { name: "Create and fund" }));
+    expect(await screen.findByRole("link", { name: "0xfundtx" })).toHaveAttribute("href", "https://testnet.qie.digital/tx/0xfundtx");
+    expect(screen.getByRole("button", { name: "Copy funding transaction" })).toBeInTheDocument();
   });
 });
 

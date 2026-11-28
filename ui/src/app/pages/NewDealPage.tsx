@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import type { CreateDealInput, CreateDealResponse } from "../../api/client";
+import { buildDeal, emptyForm, emptyLeg, type DealForm, type LegForm } from "../dealForm";
+import { Copyable } from "../Copyable";
 import { useSession } from "../session";
 
 function dealTemplate(nowMs: number): string {
@@ -31,11 +33,25 @@ function dealTemplate(nowMs: number): string {
 
 export function NewDealPage() {
   const s = useSession();
+  const [form, setForm] = useState<DealForm>(() => emptyForm(s.now()));
+  const [jsonMode, setJsonMode] = useState(false);
   const [dealJson, setDealJson] = useState(() => dealTemplate(s.now()));
   const [created, setCreated] = useState<CreateDealResponse | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [fundTx, setFundTx] = useState("");
+
+  const setLeg = (i: number, patch: Partial<LegForm>) =>
+    setForm((f) => ({ ...f, legs: f.legs.map((l, j) => (j === i ? { ...l, ...patch } : l)) }));
+
+  function toggleJson() {
+    setError("");
+    if (!jsonMode) {
+      const { deal } = buildDeal(form, s.now());
+      setDealJson(deal ? JSON.stringify(deal, null, 2) : dealTemplate(s.now()));
+    }
+    setJsonMode(!jsonMode);
+  }
 
   async function fund(deal: CreateDealResponse) {
     setPending(true);
@@ -52,13 +68,22 @@ export function NewDealPage() {
 
   async function onCreateAndFund() {
     let input: CreateDealInput;
-    try {
-      const parsed: unknown = JSON.parse(dealJson);
-      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Error("not an object");
-      input = parsed as CreateDealInput;
-    } catch {
-      setError("The deal must be valid JSON (an object).");
-      return;
+    if (jsonMode) {
+      try {
+        const parsed: unknown = JSON.parse(dealJson);
+        if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Error("not an object");
+        input = parsed as CreateDealInput;
+      } catch {
+        setError("The deal must be valid JSON (an object).");
+        return;
+      }
+    } else {
+      const built = buildDeal(form, s.now());
+      if (!built.deal) {
+        setError(built.error ?? "Check the deal details.");
+        return;
+      }
+      input = built.deal;
     }
     setPending(true);
     setError("");
@@ -72,6 +97,7 @@ export function NewDealPage() {
       return;
     }
     setCreated(deal);
+    s.remember(deal.dealId);
     await fund(deal);
   }
 
@@ -79,14 +105,74 @@ export function NewDealPage() {
     <section>
       <h1>New deal</h1>
       <p className="app-note">
-        Originators only. This creates the deal on the API, then asks your wallet to approve QUSDC and fund the vault. Funding moves real
-        QUSDC on the selected network. Stay on this page until funding finishes: only the create response carries what the vault needs.
+        For originators. Creating a deal registers it with the API. Funding then asks your wallet to approve QUSDC and deposit it into the
+        vault. This moves real QUSDC on the selected network. Stay on this page until funding finishes.
       </p>
+
       <div className="app-form app-form-wide">
-        <label className="app-json">
-          Deal JSON
-          <textarea value={dealJson} onChange={(e) => setDealJson(e.target.value)} rows={16} spellCheck={false} />
-        </label>
+        {jsonMode ? (
+          <label className="app-json">
+            Deal JSON
+            <textarea value={dealJson} onChange={(e) => setDealJson(e.target.value)} rows={16} spellCheck={false} />
+          </label>
+        ) : (
+          <>
+            <fieldset>
+              <legend>Deal</legend>
+              <label>
+                Deal ID
+                <input value={form.dealId} onChange={(e) => setForm({ ...form, dealId: e.target.value })} autoComplete="off" />
+              </label>
+              <label>
+                Expires in (days)
+                <input value={form.expiresInDays} inputMode="decimal" onChange={(e) => setForm({ ...form, expiresInDays: e.target.value })} />
+              </label>
+            </fieldset>
+            {form.legs.map((l, i) => (
+              <fieldset key={i}>
+                <legend>Leg {i + 1}</legend>
+                <label>
+                  Title
+                  <input value={l.title} onChange={(e) => setLeg(i, { title: e.target.value })} autoComplete="off" />
+                </label>
+                <label>
+                  Supplier wallet
+                  <input value={l.supplier} onChange={(e) => setLeg(i, { supplier: e.target.value })} autoComplete="off" placeholder="0x…" />
+                </label>
+                <label>
+                  Supplier spending key
+                  <input value={l.spendingKey} onChange={(e) => setLeg(i, { spendingKey: e.target.value })} autoComplete="off" placeholder="Uncompressed public key, 0x04…" />
+                </label>
+                <label>
+                  Amount (QUSDC)
+                  <input value={l.amount} inputMode="decimal" onChange={(e) => setLeg(i, { amount: e.target.value })} />
+                </label>
+                <label>
+                  Approver wallets
+                  <input value={l.approvers} onChange={(e) => setLeg(i, { approvers: e.target.value })} autoComplete="off" placeholder="0x…, separate several with commas" />
+                </label>
+                <label>
+                  Approvals needed
+                  <input value={l.approvalsNeeded} inputMode="numeric" onChange={(e) => setLeg(i, { approvalsNeeded: e.target.value })} />
+                </label>
+                <label>
+                  Terms
+                  <textarea value={l.terms} rows={3} onChange={(e) => setLeg(i, { terms: e.target.value })} placeholder={"One per line, like\nIncoterms: FOB"} />
+                </label>
+                {form.legs.length > 1 && (
+                  <button type="button" className="btn btn-outline" onClick={() => setForm({ ...form, legs: form.legs.filter((_, j) => j !== i) })}>
+                    Remove leg {i + 1}
+                  </button>
+                )}
+              </fieldset>
+            ))}
+            <div className="app-row">
+              <button type="button" className="btn btn-outline" disabled={form.legs.length >= 16} onClick={() => setForm({ ...form, legs: [...form.legs, emptyLeg()] })}>
+                Add leg
+              </button>
+            </div>
+          </>
+        )}
         <div className="app-row">
           <button type="button" className="btn btn-dark" disabled={pending} onClick={onCreateAndFund}>
             Create and fund
@@ -96,6 +182,9 @@ export function NewDealPage() {
               Retry fund
             </button>
           )}
+          <button type="button" className="app-link-btn" onClick={toggleJson}>
+            {jsonMode ? "Use the form" : "Edit as JSON"}
+          </button>
         </div>
       </div>
       {pending && <p className="app-status">Waiting for the wallet and the network</p>}
@@ -106,7 +195,9 @@ export function NewDealPage() {
       )}
       {fundTx && created && (
         <div className="app-done">
-          <p className="app-status">Funded. Tx {fundTx}</p>
+          <p className="app-status">
+            Funded. Tx <Copyable value={fundTx} label="funding transaction" kind="tx" />
+          </p>
           <Link className="btn btn-dark" to={`/app/deals/${encodeURIComponent(created.dealId)}`}>
             Open deal
           </Link>

@@ -1,15 +1,31 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { useSession } from "../session";
 
 export function OpenDealPage() {
+  const { known, views } = useSession();
   const [dealId, setDealId] = useState("");
   const navigate = useNavigate();
   const id = dealId.trim();
 
   return (
     <section>
-      <h1>Open a deal</h1>
-      <p className="app-note">Enter a deal ID to see the part of it your wallet is allowed to see.</p>
+      <h1>Deals</h1>
+      <p className="app-note">Deals you opened or created in this session. Open any deal by its ID to see the part your wallet is allowed to see.</p>
+
+      {known.length > 0 ? (
+        <ul className="app-list" aria-label="Deals in this session">
+          {known.map((k) => (
+            <li key={k}>
+              <Link to={`/app/deals/${encodeURIComponent(k)}`}>{k}</Link>
+              <span className="app-status">{views[k] ? `${views[k].status}, ${views[k].legs.length} leg${views[k].legs.length === 1 ? "" : "s"}` : "Not loaded"}</span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="app-empty">No deals yet. Open one by ID below, or create a new deal.</p>
+      )}
+
       <form
         className="app-form"
         onSubmit={(e) => {

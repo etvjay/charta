@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import type { ScopedDealView, ScopedLeg } from "../../api/client";
 import { ROLE_LABEL, formatQusdc, shortHex } from "../format";
+import { Copyable } from "../Copyable";
 import { useSession } from "../session";
 
 const CLAIM_WINDOW_SECONDS = 3600;
@@ -21,7 +22,12 @@ function Status({ state }: { state?: ActionState }) {
         {state.error}
       </p>
     );
-  if (state.txHash) return <p className="app-status">Done. Tx {state.txHash}</p>;
+  if (state.txHash)
+    return (
+      <p className="app-status">
+        Done. Tx <Copyable value={state.txHash} label="transaction" kind="tx" />
+      </p>
+    );
   return null;
 }
 
@@ -186,7 +192,7 @@ export function LegPage() {
         </div>
         <div>
           <dt>Payout tx</dt>
-          <dd className="mono">{leg.settledTxHash ? shortHex(leg.settledTxHash) : "Not settled"}</dd>
+          <dd>{leg.settledTxHash ? <Copyable value={leg.settledTxHash} label="payout transaction" kind="tx" /> : "Not settled"}</dd>
         </div>
       </dl>
 

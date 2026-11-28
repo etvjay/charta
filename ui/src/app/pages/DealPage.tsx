@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import type { ScopedDealView } from "../../api/client";
 import { ROLE_LABEL, formatQusdc, shortHex } from "../format";
+import { Copyable } from "../Copyable";
 import { useSession } from "../session";
 
 export function DealPage() {
@@ -54,7 +55,9 @@ export function DealPage() {
         </div>
         <div>
           <dt>Deal root</dt>
-          <dd className="mono">{shortHex(view.dealRoot)}</dd>
+          <dd>
+            <Copyable value={view.dealRoot} label="deal root" />
+          </dd>
         </div>
       </dl>
       <div className="app-table">
@@ -76,7 +79,7 @@ export function DealPage() {
                 <td>{leg.title}</td>
                 <td>{ROLE_LABEL[leg.role]}</td>
                 <td className="num">{formatQusdc(leg.amountBaseUnits)}</td>
-                <td className="mono">{leg.settledTxHash ? shortHex(leg.settledTxHash) : "Not settled"}</td>
+                <td>{leg.settledTxHash ? <Copyable value={leg.settledTxHash} label="payout transaction" kind="tx" /> : "Not settled"}</td>
                 <td>
                   <Link to={`/app/deals/${encodeURIComponent(view.dealId)}/legs/${leg.legIndex}`} aria-label={`Open leg ${leg.legIndex}`}>
                     Open leg
