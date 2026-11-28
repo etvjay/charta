@@ -1,6 +1,14 @@
 import { useRef, useState } from "react";
 import { ROLE_ORDER, ROLE_PREVIEWS, type RoleId } from "./rolePreviews";
 
+const SHEET_VALUES: Record<string, string> = {
+  "Every leg": "3 legs",
+  "Net payout": "per leg",
+  "Unit price": "4.20 QUSDC",
+  "Internal margin": "6.5%",
+  "Delivery port": "Rotterdam",
+};
+
 export function RolePicker() {
   const [role, setRole] = useState<RoleId>("SUPPLIER");
   const refs = useRef<Record<RoleId, HTMLButtonElement | null>>({
@@ -46,28 +54,40 @@ export function RolePicker() {
           </button>
         ))}
       </div>
-      <div className="role-card" aria-live="polite">
-        <div className="role-card-head">
+      <div className="deal-sheet" aria-live="polite">
+        <div className="deal-sheet-head">
           <strong>{preview.title}</strong>
-          <span className="pill">Illustrative data. Live views arrive with the app.</span>
+          <span className="deal-sheet-note">Illustrative data. Live views arrive with the app.</span>
         </div>
-        <div className="role-card-amount">{preview.amount}</div>
-        <div className="role-card-cols">
-          <div>
-            <h4>Visible to this role</h4>
-            <ul data-testid="visible-fields">
-              {preview.visible.map((f) => (
-                <li key={f}>{f}</li>
-              ))}
-            </ul>
-          </div>
-          <div>
-            <h4>Hidden from this role</h4>
-            <ul data-testid="hidden-fields">
-              {preview.hidden.length === 0 ? <li>Nothing</li> : preview.hidden.map((f) => <li key={f}>{f}</li>)}
-            </ul>
-          </div>
-        </div>
+        <div className="deal-sheet-amount num">{preview.amount}</div>
+        <table className="deal-sheet-table">
+          <caption className="sr-only">Deal sheet as seen by {preview.label}</caption>
+          <tbody data-testid="visible-fields">
+            {preview.visible.map((f) => (
+              <tr key={f}>
+                <th scope="row">{f}</th>
+                <td className="num">{SHEET_VALUES[f] ?? ""}</td>
+              </tr>
+            ))}
+          </tbody>
+          <tbody data-testid="hidden-fields">
+            {preview.hidden.length === 0 ? (
+              <tr>
+                <th scope="row">Nothing</th>
+                <td />
+              </tr>
+            ) : (
+              preview.hidden.map((f) => (
+                <tr key={f} className="redacted">
+                  <th scope="row">{f}</th>
+                  <td>
+                    <span className="redaction" aria-hidden="true" />
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
       </div>
     </div>
   );

@@ -1,6 +1,5 @@
 import { Link } from "react-router-dom";
 import { Button } from "../components/Button";
-import { Pill } from "../components/Pill";
 import { QieText } from "../components/QieText";
 import { Bento } from "./landing/Bento";
 import { RolePicker } from "./landing/RolePicker";
@@ -16,7 +15,6 @@ export function Landing() {
   return (
     <main>
       <section className="hero">
-        <Pill>Confidential deals on QIE</Pill>
         <h1>One deal. A different view for every party.</h1>
         <p className="hero-sub">
           Coordinate multi-party B2B deals on one shared transaction in <QieText>QUSDC</QieText>. Pick a role to see
