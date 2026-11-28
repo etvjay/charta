@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { Wallet, randomBytes, hexlify } from "ethers";
 import { buildApp } from "../src/app.js";
+import { testDbConfig } from "./helpers/db.js";
+import { authMessage, serializeBody } from "./helpers/authSigning.js";
 import { verifyMerkleProof } from "../src/crypto/merkle.js";
 import { QiePassAdapter } from "../src/adapters/qiePassAdapter.js";
 import { QiedexAdapter } from "../src/adapters/qiedexAdapter.js";
@@ -16,11 +18,10 @@ describe("Task 5: Verifiable Receipts, ISO 20022 XML/JSON, QIE Pass & QIEDEX", (
 
   let app: Awaited<ReturnType<typeof buildApp>>;
 
-  async function signAuthHeaders(wallet: Wallet, apiKey: string, method: string, url: string) {
+  async function signAuthHeaders(wallet: Wallet, apiKey: string, method: string, path: string, body?: unknown) {
     const timestamp = Date.now().toString();
     const nonce = hexlify(randomBytes(8));
-    const message = `QIE-DEAL-API:${method.toUpperCase()}:${url}:${timestamp}:${nonce}`;
-    const signature = await wallet.signMessage(message);
+    const signature = await wallet.signMessage(authMessage(method, path, timestamp, nonce, serializeBody(body)));
     return {
       "x-api-key": apiKey,
       "x-wallet-address": wallet.address,
@@ -32,7 +33,7 @@ describe("Task 5: Verifiable Receipts, ISO 20022 XML/JSON, QIE Pass & QIEDEX", (
 
   beforeEach(async () => {
     app = await buildApp({
-      dbPath: ":memory:",
+      ...(await testDbConfig()),
       apiKeys: {
         [API_KEY_ORIG]: { actorAddress: originator.address, qieId: "buyer.qie" },
         [API_KEY_SUP]: { actorAddress: supplier.address, qieId: "supplier.qie" },
@@ -41,12 +42,7 @@ describe("Task 5: Verifiable Receipts, ISO 20022 XML/JSON, QIE Pass & QIEDEX", (
     });
 
     const createUrl = "/api/deals";
-    const h = await signAuthHeaders(originator, API_KEY_ORIG, "POST", createUrl);
-    await app.inject({
-      method: "POST",
-      url: createUrl,
-      headers: h,
-      payload: {
+    const signBody1 = {
         dealId: "DEAL-2026-REC",
         expiresAt: Math.floor(Date.now() / 1000) + 86400,
         legs: [
@@ -54,7 +50,6 @@ describe("Task 5: Verifiable Receipts, ISO 20022 XML/JSON, QIE Pass & QIEDEX", (
             legIndex: 0,
             title: "Supplier <Batch> & Co",
             actorAddress: supplier.address,
-            actorQieId: "supplier.qie",
             actorSpendingPubKey: supplier.signingKey.compressedPublicKey,
             observerAddresses: [],
             amountBaseUnits: "10000000000",
@@ -68,7 +63,6 @@ describe("Task 5: Verifiable Receipts, ISO 20022 XML/JSON, QIE Pass & QIEDEX", (
             legIndex: 1,
             title: "Freight Leg",
             actorAddress: freight.address,
-            actorQieId: "freight.qie",
             actorSpendingPubKey: freight.signingKey.compressedPublicKey,
             observerAddresses: [],
             amountBaseUnits: "5000000000",
@@ -79,7 +73,13 @@ describe("Task 5: Verifiable Receipts, ISO 20022 XML/JSON, QIE Pass & QIEDEX", (
             redactedFieldsForObserver: ["internalMargin"],
           },
         ],
-      },
+      };
+    const h = await signAuthHeaders(originator, API_KEY_ORIG, "POST", createUrl, signBody1);
+    await app.inject({
+      method: "POST",
+      url: createUrl,
+      headers: h,
+      payload: signBody1,
     });
   });
 

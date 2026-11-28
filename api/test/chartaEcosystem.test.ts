@@ -1,14 +1,16 @@
 import { describe, it, expect } from "vitest";
 import { Wallet, randomBytes, hexlify } from "ethers";
 import { buildApp } from "../src/app.js";
+import { testDbConfig } from "./helpers/db.js";
+import { authMessage, serializeBody } from "./helpers/authSigning.js";
+import { webhookTestConfig } from "./helpers/webhookTestConfig.js";
 import { StaticQiePassAdapter } from "../src/adapters/qiePassAdapter.js";
 import { StaticX402Verifier } from "../src/middleware/x402.js";
 
-async function signAuthHeaders(wallet: Wallet, apiKey: string, method: string, path: string) {
+async function signAuthHeaders(wallet: Wallet, apiKey: string, method: string, path: string, body?: unknown) {
   const timestamp = Date.now().toString();
   const nonce = hexlify(randomBytes(8));
-  const message = `QIE-DEAL-API:${method.toUpperCase()}:${path}:${timestamp}:${nonce}`;
-  const signature = await wallet.signMessage(message);
+  const signature = await wallet.signMessage(authMessage(method, path, timestamp, nonce, serializeBody(body)));
   return {
     "x-api-key": apiKey,
     "x-wallet-address": wallet.address,
@@ -28,28 +30,38 @@ describe("Charta Ecosystem: QIE ID Establishment, Compliance, REST & x402", () =
 
   it("establishes .qie businesses, resolves actorQieId on deal creation, and supports RESTful deal lifecycle & webhooks", async () => {
     const app = await buildApp({
-      dbPath: ":memory:",
+      ...(await testDbConfig()),
       apiKeys: {
         [ORIG_KEY]: { actorAddress: orig.address, qieId: "acme.qie" },
         [SUP_KEY]: { actorAddress: sup.address, qieId: "supplier.qie" },
       },
+      ...webhookTestConfig(),
+      verifierAddresses: [orig.address],
     });
 
     // Establish supplier.qie business profile
-    const estH = await signAuthHeaders(sup, SUP_KEY, "POST", "/api/orgs/establish");
-    const estRes = await app.inject({
-      method: "POST",
-      url: "/api/orgs/establish",
-      headers: estH,
-      payload: {
+    const signBody1 = {
         qieId: "supplier.qie",
         legalName: "Supplier Precision GmbH",
         jurisdiction: "DE",
         spendingPubKey: sup.signingKey.publicKey,
-      },
+      };
+    const estH = await signAuthHeaders(sup, SUP_KEY, "POST", "/api/orgs/establish", signBody1);
+    const estRes = await app.inject({
+      method: "POST",
+      url: "/api/orgs/establish",
+      headers: estH,
+      payload: signBody1,
     });
     expect(estRes.statusCode).toBe(201);
     expect(estRes.json().qieId).toBe("supplier.qie");
+
+    // Payouts need an operator-verified QIE ID (RT-B-001). orig is the configured verifier.
+    const verifyPath = "/api/qie-id/supplier.qie/verify";
+    const verifyH = await signAuthHeaders(orig, ORIG_KEY, "POST", verifyPath);
+    const verifyRes = await app.inject({ method: "POST", url: verifyPath, headers: verifyH });
+    expect(verifyRes.statusCode).toBe(200);
+    expect(typeof verifyRes.json().operatorVerifiedAt).toBe("string");
 
     // Public/auth lookup of supplier.qie
     const lookupH = await signAuthHeaders(orig, ORIG_KEY, "GET", "/api/qie-id/supplier.qie");
@@ -62,12 +74,7 @@ describe("Charta Ecosystem: QIE ID Establishment, Compliance, REST & x402", () =
     expect(lookupRes.json().actorAddress).toBe(sup.address);
 
     // Create deal referencing actorQieId without passing actorAddress/actorSpendingPubKey manually
-    const createH = await signAuthHeaders(orig, ORIG_KEY, "POST", "/api/deals");
-    const createRes = await app.inject({
-      method: "POST",
-      url: "/api/deals",
-      headers: createH,
-      payload: {
+    const signBody2 = {
         dealId: "DEAL-QIEID-1",
         expiresAt: Math.floor(Date.now() / 1000) + 3600,
         legs: [
@@ -84,7 +91,13 @@ describe("Charta Ecosystem: QIE ID Establishment, Compliance, REST & x402", () =
             redactedFieldsForObserver: [],
           },
         ],
-      },
+      };
+    const createH = await signAuthHeaders(orig, ORIG_KEY, "POST", "/api/deals", signBody2);
+    const createRes = await app.inject({
+      method: "POST",
+      url: "/api/deals",
+      headers: createH,
+      payload: signBody2,
     });
     expect(createRes.statusCode).toBe(201);
 
@@ -99,12 +112,13 @@ describe("Charta Ecosystem: QIE ID Establishment, Compliance, REST & x402", () =
     expect(getSupRes.json().totalAmountBaseUnits).toBe("REDACTED");
 
     // Webhook list & delete
-    const whPostH = await signAuthHeaders(orig, ORIG_KEY, "POST", "/api/webhooks");
+    const signBody3 = { url: "https://erp.example.com/hook", events: ["deal.funded"] };
+    const whPostH = await signAuthHeaders(orig, ORIG_KEY, "POST", "/api/webhooks", signBody3);
     const whPost = await app.inject({
       method: "POST",
       url: "/api/webhooks",
       headers: whPostH,
-      payload: { url: "https://erp.example.com/hook", events: ["deal.funded"] },
+      payload: signBody3,
     });
     const webhookId = (whPost.json() as { webhookId: string }).webhookId;
 
@@ -128,7 +142,7 @@ describe("Charta Ecosystem: QIE ID Establishment, Compliance, REST & x402", () =
 
   it("enforces 4-layer compliance policy (denylist, Travel Rule, KYC threshold) and generates dossiers", async () => {
     const app = await buildApp({
-      dbPath: ":memory:",
+      ...(await testDbConfig()),
       apiKeys: {
         [ORIG_KEY]: { actorAddress: orig.address, qieId: "acme.qie" },
         [SUP_KEY]: { actorAddress: sup.address, qieId: "supplier.qie" },
@@ -142,12 +156,7 @@ describe("Charta Ecosystem: QIE ID Establishment, Compliance, REST & x402", () =
     });
 
     // Denylist hit -> 403
-    const hBlocked = await signAuthHeaders(orig, ORIG_KEY, "POST", "/api/deals");
-    const rBlocked = await app.inject({
-      method: "POST",
-      url: "/api/deals",
-      headers: hBlocked,
-      payload: {
+    const signBody4 = {
         dealId: "DEAL-DENY-1",
         expiresAt: Math.floor(Date.now() / 1000) + 3600,
         legs: [
@@ -165,17 +174,18 @@ describe("Charta Ecosystem: QIE ID Establishment, Compliance, REST & x402", () =
             redactedFieldsForObserver: [],
           },
         ],
-      },
+      };
+    const hBlocked = await signAuthHeaders(orig, ORIG_KEY, "POST", "/api/deals", signBody4);
+    const rBlocked = await app.inject({
+      method: "POST",
+      url: "/api/deals",
+      headers: hBlocked,
+      payload: signBody4,
     });
     expect(rBlocked.statusCode).toBe(403);
 
     // Valid high-value deal triggering Travel Rule + KYC -> 201 + dossier
-    const hOk = await signAuthHeaders(orig, ORIG_KEY, "POST", "/api/deals");
-    const rOk = await app.inject({
-      method: "POST",
-      url: "/api/deals",
-      headers: hOk,
-      payload: {
+    const signBody5 = {
         dealId: "DEAL-COMP-1",
         expiresAt: Math.floor(Date.now() / 1000) + 3600,
         legs: [
@@ -193,7 +203,13 @@ describe("Charta Ecosystem: QIE ID Establishment, Compliance, REST & x402", () =
             redactedFieldsForObserver: [],
           },
         ],
-      },
+      };
+    const hOk = await signAuthHeaders(orig, ORIG_KEY, "POST", "/api/deals", signBody5);
+    const rOk = await app.inject({
+      method: "POST",
+      url: "/api/deals",
+      headers: hOk,
+      payload: signBody5,
     });
     expect(rOk.statusCode).toBe(201);
 
@@ -209,7 +225,7 @@ describe("Charta Ecosystem: QIE ID Establishment, Compliance, REST & x402", () =
   it("gates /api/x402/deals with HTTP 402 Payment Required and prevents payment replay", async () => {
     const payTo = Wallet.createRandom().address;
     const app = await buildApp({
-      dbPath: ":memory:",
+      ...(await testDbConfig()),
       apiKeys: {},
       x402Config: {
         payTo,

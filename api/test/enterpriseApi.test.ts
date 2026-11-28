@@ -1,15 +1,18 @@
 import { describe, it, expect } from "vitest";
 import { createHmac } from "node:crypto";
-import { Wallet, randomBytes, hexlify, keccak256, toUtf8Bytes } from "ethers";
+import { Wallet, randomBytes, hexlify } from "ethers";
 import { buildApp } from "../src/app.js";
+import { testDbConfig } from "./helpers/db.js";
+import { authMessage, serializeBody } from "./helpers/authSigning.js";
+import { webhookTestConfig } from "./helpers/webhookTestConfig.js";
+import type { WebhookTransport } from "../src/services/webhookService.js";
 import { StaticQiePassAdapter } from "../src/adapters/qiePassAdapter.js";
 import type { ChainSyncService, IRelayerAdapter } from "../src/services/chainSyncService.js";
 
-async function signAuthHeaders(wallet: Wallet, apiKey: string, method: string, path: string) {
+async function signAuthHeaders(wallet: Wallet, apiKey: string, method: string, path: string, body?: unknown) {
   const timestamp = Date.now().toString();
   const nonce = hexlify(randomBytes(8));
-  const message = `QIE-DEAL-API:${method.toUpperCase()}:${path}:${timestamp}:${nonce}`;
-  const signature = await wallet.signMessage(message);
+  const signature = await wallet.signMessage(authMessage(method, path, timestamp, nonce, serializeBody(body)));
   return {
     "x-api-key": apiKey,
     "x-wallet-address": wallet.address,
@@ -31,19 +34,31 @@ describe("Enterprise Business API Upgrade", () => {
 
   it("supports dynamic API key issuance, RBAC enforcement, and key revocation", async () => {
     const app = await buildApp({
-      dbPath: ":memory:",
+      ...(await testDbConfig()),
       apiKeys: {
         [ORIG_KEY]: { actorAddress: orig.address, qieId: "buyer.qie" },
       },
     });
 
+    // The qieId must be established and bound to the caller before a key can carry it (D-5)
+    const establishBody = {
+      qieId: "buyer.qie",
+      legalName: "Buyer Ltd",
+      jurisdiction: "US",
+      spendingPubKey: orig.signingKey.compressedPublicKey,
+    };
+    const establishHeaders = await signAuthHeaders(orig, ORIG_KEY, "POST", "/api/orgs/establish", establishBody);
+    const establishRes = await app.inject({ method: "POST", url: "/api/orgs/establish", headers: establishHeaders, payload: establishBody });
+    expect(establishRes.statusCode).toBe(201);
+
     // Issue an AUDITOR key for orig's org
-    const issueHeaders = await signAuthHeaders(orig, ORIG_KEY, "POST", "/api/orgs/keys");
+    const signBody1 = { actorAddress: orig.address, qieId: "buyer.qie", role: "AUDITOR" };
+    const issueHeaders = await signAuthHeaders(orig, ORIG_KEY, "POST", "/api/orgs/keys", signBody1);
     const issueRes = await app.inject({
       method: "POST",
       url: "/api/orgs/keys",
       headers: issueHeaders,
-      payload: { actorAddress: orig.address, qieId: "buyer.qie", role: "AUDITOR" },
+      payload: signBody1,
     });
     expect(issueRes.statusCode).toBe(201);
     const issued = issueRes.json() as { keyId: string; rawApiKey: string; role: string };
@@ -51,12 +66,7 @@ describe("Enterprise Business API Upgrade", () => {
     expect(issued.rawApiKey.startsWith("qie_live_")).toBe(true);
 
     // AUDITOR cannot create a deal (403 RBAC)
-    const createHeaders = await signAuthHeaders(orig, issued.rawApiKey, "POST", "/api/deals");
-    const forbiddenRes = await app.inject({
-      method: "POST",
-      url: "/api/deals",
-      headers: createHeaders,
-      payload: {
+    const signBody2 = {
         dealId: "DEAL-RBAC-1",
         expiresAt: Math.floor(Date.now() / 1000) + 3600,
         legs: [
@@ -74,7 +84,13 @@ describe("Enterprise Business API Upgrade", () => {
             redactedFieldsForObserver: [],
           },
         ],
-      },
+      };
+    const createHeaders = await signAuthHeaders(orig, issued.rawApiKey, "POST", "/api/deals", signBody2);
+    const forbiddenRes = await app.inject({
+      method: "POST",
+      url: "/api/deals",
+      headers: createHeaders,
+      payload: signBody2,
     });
     expect(forbiddenRes.statusCode).toBe(403);
 
@@ -98,7 +114,7 @@ describe("Enterprise Business API Upgrade", () => {
 
   it("enforces per-key rate limiting with 429 and Retry-After", async () => {
     const app = await buildApp({
-      dbPath: ":memory:",
+      ...(await testDbConfig()),
       rateLimitMax: 2,
       apiKeys: {
         [ORIG_KEY]: { actorAddress: orig.address, qieId: "buyer.qie" },
@@ -119,7 +135,7 @@ describe("Enterprise Business API Upgrade", () => {
 
   it("lists deals with pagination, status filtering, and strict actor isolation", async () => {
     const app = await buildApp({
-      dbPath: ":memory:",
+      ...(await testDbConfig()),
       apiKeys: {
         [ORIG_KEY]: { actorAddress: orig.address, qieId: "buyer.qie" },
         [SUP_KEY]: { actorAddress: sup.address, qieId: "supplier.qie" },
@@ -128,12 +144,7 @@ describe("Enterprise Business API Upgrade", () => {
     });
 
     for (const id of ["DEAL-LIST-1", "DEAL-LIST-2"]) {
-      const h = await signAuthHeaders(orig, ORIG_KEY, "POST", "/api/deals");
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/deals",
-        headers: h,
-        payload: {
+      const signBody3 = {
           dealId: id,
           expiresAt: Math.floor(Date.now() / 1000) + 3600,
           legs: [
@@ -152,7 +163,13 @@ describe("Enterprise Business API Upgrade", () => {
               redactedFieldsForObserver: [],
             },
           ],
-        },
+        };
+      const h = await signAuthHeaders(orig, ORIG_KEY, "POST", "/api/deals", signBody3);
+      const res = await app.inject({
+        method: "POST",
+        url: "/api/deals",
+        headers: h,
+        payload: signBody3,
       });
       expect(res.statusCode).toBe(201);
     }
@@ -186,7 +203,7 @@ describe("Enterprise Business API Upgrade", () => {
 
   it("ingests ISO 20022 pain.001 XML and rejects XXE DOCTYPE", async () => {
     const app = await buildApp({
-      dbPath: ":memory:",
+      ...(await testDbConfig()),
       apiKeys: {
         [ORIG_KEY]: { actorAddress: orig.address, qieId: "buyer.qie" },
       },
@@ -206,47 +223,48 @@ describe("Enterprise Business API Upgrade", () => {
   </CstmrCdtTrfInitn>
 </Document>`;
 
-    const h1 = await signAuthHeaders(orig, ORIG_KEY, "POST", "/api/deals/from-pain001");
-    const r1 = await app.inject({
-      method: "POST",
-      url: "/api/deals/from-pain001",
-      headers: h1,
-      payload: {
+    const signBody4 = {
         xml,
         expiresAt: Math.floor(Date.now() / 1000) + 7200,
         actorMapping: {
           "Supplier Corp": {
             actorAddress: sup.address,
-            actorQieId: "supplier.qie",
             actorSpendingPubKey: sup.signingKey.publicKey,
             approverAddresses: [orig.address],
             observerAddresses: [obs.address],
           },
         },
-      },
+      };
+    const h1 = await signAuthHeaders(orig, ORIG_KEY, "POST", "/api/deals/from-pain001", signBody4);
+    const r1 = await app.inject({
+      method: "POST",
+      url: "/api/deals/from-pain001",
+      headers: h1,
+      payload: signBody4,
     });
     expect(r1.statusCode).toBe(201);
     expect(r1.json().totalAmountBaseUnits).toBe("1250500000");
 
     // XXE DOCTYPE rejection
     const xxeXml = `<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><Document/>`;
-    const h2 = await signAuthHeaders(orig, ORIG_KEY, "POST", "/api/deals/from-pain001");
+    const signBody5 = {
+        xml: xxeXml,
+        expiresAt: Math.floor(Date.now() / 1000) + 7200,
+        actorMapping: {},
+      };
+    const h2 = await signAuthHeaders(orig, ORIG_KEY, "POST", "/api/deals/from-pain001", signBody5);
     const r2 = await app.inject({
       method: "POST",
       url: "/api/deals/from-pain001",
       headers: h2,
-      payload: {
-        xml: xxeXml,
-        expiresAt: Math.floor(Date.now() / 1000) + 7200,
-        actorMapping: {},
-      },
+      payload: signBody5,
     });
     expect(r2.statusCode).toBe(400);
   });
 
   it("enforces optional QIE Pass KYC policy gate on deal creation", async () => {
     const app = await buildApp({
-      dbPath: ":memory:",
+      ...(await testDbConfig()),
       apiKeys: {
         [ORIG_KEY]: { actorAddress: orig.address, qieId: "buyer.qie" },
       },
@@ -267,74 +285,73 @@ describe("Enterprise Business API Upgrade", () => {
       redactedFieldsForObserver: [],
     };
 
-    const h1 = await signAuthHeaders(orig, ORIG_KEY, "POST", "/api/deals");
-    const blocked = await app.inject({
-      method: "POST",
-      url: "/api/deals",
-      headers: h1,
-      payload: {
+    const signBody6 = {
         dealId: "DEAL-KYC-FAIL",
         expiresAt: Math.floor(Date.now() / 1000) + 3600,
         requireVerifiedKyc: true,
         legs: [baseLeg],
-      },
+      };
+    const h1 = await signAuthHeaders(orig, ORIG_KEY, "POST", "/api/deals", signBody6);
+    const blocked = await app.inject({
+      method: "POST",
+      url: "/api/deals",
+      headers: h1,
+      payload: signBody6,
     });
     expect(blocked.statusCode).toBe(403);
   });
 
   it("reconciles on-chain events, dispatches HMAC-SHA256 webhooks, relays txs, and serves OpenAPI", async () => {
     const deliveredWebhooks: Array<{ url: string; headers: Record<string, string>; body: string }> = [];
-    const mockFetch: typeof fetch = async (input, init) => {
+    const mockTransport: WebhookTransport = async (req) => {
       deliveredWebhooks.push({
-        url: String(input),
-        headers: (init?.headers ?? {}) as Record<string, string>,
-        body: String(init?.body ?? ""),
+        url: `https://${req.hostname}${req.path}`,
+        headers: req.headers,
+        body: req.body,
       });
-      return new Response("ok", { status: 200 });
+      return { status: 200 };
     };
 
+    let relayJoinSplitCalls = 0;
     const mockRelayer: IRelayerAdapter = {
       async relayClaimToStealth() {
         return { txHash: "0x" + "aa".repeat(32) };
       },
       async relayJoinSplit() {
+        relayJoinSplitCalls += 1;
         return { txHash: "0x" + "bb".repeat(32) };
       },
     };
 
     const app = await buildApp({
-      dbPath: ":memory:",
+      ...(await testDbConfig()),
       apiKeys: {
         [ORIG_KEY]: { actorAddress: orig.address, qieId: "buyer.qie" },
         [SUP_KEY]: { actorAddress: sup.address, qieId: "supplier.qie" },
       },
-      webhookFetch: mockFetch,
+      ...webhookTestConfig(),
+      webhookTransport: mockTransport,
       relayerAdapter: mockRelayer,
     });
 
     // Register webhook
-    const whHeaders = await signAuthHeaders(orig, ORIG_KEY, "POST", "/api/webhooks");
+    const signBody7 = {
+        url: "https://erp.example.com/qie-hook",
+        events: ["deal.funded", "leg.settled"],
+      };
+    const whHeaders = await signAuthHeaders(orig, ORIG_KEY, "POST", "/api/webhooks", signBody7);
     const whRes = await app.inject({
       method: "POST",
       url: "/api/webhooks",
       headers: whHeaders,
-      payload: {
-        url: "https://erp.example.com/qie-hook",
-        events: ["deal.funded", "leg.settled"],
-      },
+      payload: signBody7,
     });
     expect(whRes.statusCode).toBe(201);
     const webhookSecret = (whRes.json() as { secret: string }).secret;
 
     // Create deal
     const dealId = "DEAL-SYNC-1";
-    const dealIdBytes32 = keccak256(toUtf8Bytes(dealId));
-    const createH = await signAuthHeaders(orig, ORIG_KEY, "POST", "/api/deals");
-    await app.inject({
-      method: "POST",
-      url: "/api/deals",
-      headers: createH,
-      payload: {
+    const signBody8 = {
         dealId,
         expiresAt: Math.floor(Date.now() / 1000) + 3600,
         legs: [
@@ -352,15 +369,24 @@ describe("Enterprise Business API Upgrade", () => {
             redactedFieldsForObserver: [],
           },
         ],
-      },
+      };
+    const createH = await signAuthHeaders(orig, ORIG_KEY, "POST", "/api/deals", signBody8);
+    const createRes = await app.inject({
+      method: "POST",
+      url: "/api/deals",
+      headers: createH,
+      payload: signBody8,
     });
+    expect(createRes.statusCode).toBe(201);
+    // dealIdBytes32 is derived server-side from the creator and dealSalt (SPEC A).
+    const dealIdBytes32 = (createRes.json() as { dealIdBytes32: string }).dealIdBytes32;
 
     // Apply on-chain event batch
     const syncSvc = (app as unknown as { chainSyncService: ChainSyncService }).chainSyncService;
     const { updatedDeals } = await syncSvc.applyEventBatch({
       toBlock: 105,
       dealFunded: [{ dealIdBytes32, txHash: "0x" + "11".repeat(32) }],
-      legApproved: [],
+      transferApproved: [],
       noteSpent: [
         {
           dealIdBytes32,
@@ -373,7 +399,7 @@ describe("Enterprise Business API Upgrade", () => {
       dealRefunded: [],
     });
     expect(updatedDeals).toBe(2);
-    expect(syncSvc.getLastSyncedBlock()).toBe(105);
+    expect(await syncSvc.getLastSyncedBlock()).toBe(105);
     expect(deliveredWebhooks.length).toBe(2);
 
     // Verify HMAC-SHA256 webhook signature
@@ -385,50 +411,56 @@ describe("Enterprise Business API Upgrade", () => {
 
     // Relay endpoints (with full schema & leg authorization)
     const claimPath = `/api/deals/${dealId}/relay-claim`;
-    const claimH = await signAuthHeaders(sup, SUP_KEY, "POST", claimPath);
-    const claimRes = await app.inject({
-      method: "POST",
-      url: claimPath,
-      headers: claimH,
-      payload: {
+    const signBody9 = {
         legIndex: 0,
         stealthAddress: "0x" + "22".repeat(20),
         amountBaseUnits: "5000000",
         salt: "0x" + "77".repeat(32),
         signature: "0x" + "00".repeat(65),
         deadline: 9999999999,
-      },
+      };
+    const claimH = await signAuthHeaders(sup, SUP_KEY, "POST", claimPath, signBody9);
+    const claimRes = await app.inject({
+      method: "POST",
+      url: claimPath,
+      headers: claimH,
+      payload: signBody9,
     });
     expect(claimRes.statusCode).toBe(200);
     expect(claimRes.json().txHash).toBe("0x" + "aa".repeat(32));
 
     // SSRF webhook registration blocked
-    const ssrfH = await signAuthHeaders(orig, ORIG_KEY, "POST", "/api/webhooks");
+    const signBody10 = { url: "http://169.254.169.254/latest/meta-data/", events: ["deal.funded"] };
+    const ssrfH = await signAuthHeaders(orig, ORIG_KEY, "POST", "/api/webhooks", signBody10);
     const ssrfRes = await app.inject({
       method: "POST",
       url: "/api/webhooks",
       headers: ssrfH,
-      payload: { url: "http://169.254.169.254/latest/meta-data/", events: ["deal.funded"] },
+      payload: signBody10,
     });
     expect(ssrfRes.statusCode).toBe(400);
 
     const jsPath = `/api/deals/${dealId}/joinsplit`;
-    const jsH = await signAuthHeaders(sup, SUP_KEY, "POST", jsPath);
-    const jsRes = await app.inject({
-      method: "POST",
-      url: jsPath,
-      headers: jsH,
-      payload: {
+    const signBody11 = {
         legIndex: 0,
         inCommitment: "0x" + "33".repeat(32),
         inNullifier: "0x" + "44".repeat(32),
         outCommitments: ["0x" + "55".repeat(32), "0x" + "66".repeat(32)],
         encryptedNotes: ["0xaa", "0xbb"],
         proof: "0x" + "12".repeat(64),
-      },
+      };
+    const jsH = await signAuthHeaders(sup, SUP_KEY, "POST", jsPath, signBody11);
+    const jsRes = await app.inject({
+      method: "POST",
+      url: jsPath,
+      headers: jsH,
+      payload: signBody11,
     });
-    expect(jsRes.statusCode).toBe(200);
-    expect(jsRes.json().txHash).toBe("0x" + "bb".repeat(32));
+    // API-created legs use keccak256 commitments that the JoinSplit circuit cannot verify.
+    // The route refuses before the relayer sends a transaction that would always revert.
+    expect(jsRes.statusCode).toBe(409);
+    expect(jsRes.json().error).toContain("keccak256");
+    expect(relayJoinSplitCalls).toBe(0);
 
     // OpenAPI & Docs
     const specRes = await app.inject({ method: "GET", url: "/openapi.json" });

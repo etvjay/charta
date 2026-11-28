@@ -1,17 +1,5 @@
 import { readFileSync } from "node:fs";
-import {
-  AbiCoder,
-  Contract,
-  JsonRpcProvider,
-  Wallet,
-  computeAddress,
-  keccak256,
-  parseEther,
-  toBeHex,
-  toUtf8Bytes,
-} from "ethers";
-import * as snarkjs from "snarkjs";
-import { buildPoseidon } from "circomlibjs";
+import { Contract, JsonRpcProvider, Wallet, computeAddress, keccak256, parseEther, toUtf8Bytes } from "ethers";
 import { buildApp } from "../src/app.js";
 import { EvmRelayerAdapter, pollVaultEvents } from "../src/adapters/evmRelayerAdapter.js";
 import { StaticQiePassAdapter } from "../src/adapters/qiePassAdapter.js";
@@ -26,8 +14,14 @@ import {
 } from "../../sdk/dist/index.js";
 
 const RPC_URL = "https://rpc4testnet.qie.digital";
-const VAULT_ADDRESS = "0x7D98B5AC2C8E7aFeE66A73034F64a2Eb85EEFcd8";
-const MOCK_QUSDC_ADDRESS = "0x4eB9Ad93f84Fd37f75D2dEf3b3C7B64192978A09";
+// Deployed addresses change on every redeploy. Pass the current ones; the script refuses stale defaults.
+function requireEnv(name: string): string {
+  const value = process.env[name];
+  if (!value) throw new Error(`Set ${name} to the current Testnet 1983 deployment`);
+  return value;
+}
+const VAULT_ADDRESS = requireEnv("CHARTA_VAULT_ADDRESS");
+const MOCK_QUSDC_ADDRESS = requireEnv("CHARTA_QUSDC_ADDRESS");
 const KEYSTORE_PATH = "/home/ubuntu/.foundry/keystores/qie-deployer";
 const PASS_PATH = "/home/ubuntu/.foundry/.qie-deployer-pass";
 
@@ -38,10 +32,28 @@ const MOCK_QUSDC_ABI = [
 ];
 
 const VAULT_ABI = [
-  "function createAndFundDeal(bytes32 dealId, bytes32 dealRoot, uint256 totalAmount, uint64 expiresAt, bytes32[] commitments, uint8[] legThresholds) external",
+  "function createAndFundDeal(bytes32 dealId, bytes32 dealSalt, bytes32 dealRoot, uint256 totalAmount, uint64 expiresAt, bytes32[] commitments, uint8[] legThresholds) external",
   "function grantMandate(bytes32 dealId, address actor, uint256 legMask, uint256 maxAmount, uint64 expiresAt) external",
-  "function approveLeg(bytes32 dealId, uint8 legIndex) external",
+  "function approveTransfer(bytes32 dealId, uint8 legIndex, bytes32 transferDigest) external",
+  "function claimApprovalDigest(bytes32 dealId, uint8 legIndex, bytes32 commitment, bytes32 nullifier, address stealthAddress, uint256 amount) external pure returns (bytes32)",
+  "function getTransferApprovalCount(bytes32 dealId, uint8 legIndex, bytes32 transferDigest) external view returns (uint8)",
 ];
+
+
+/**
+ * The API applies only blocks with CHAIN_CONFIRMATIONS (12 by default) on top of the head, so a sync
+ * right after a transaction misses it. Poll until the applied range reaches that transaction's block.
+ */
+async function syncThroughTx(syncSvc: ChainSyncService, txHash: string) {
+  const receipt = await new JsonRpcProvider(RPC_URL).waitForTransaction(txHash);
+  if (!receipt) throw new Error(`No receipt for ${txHash}`);
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const sync = await pollVaultEvents(RPC_URL, VAULT_ADDRESS, syncSvc, { expectedChainId: 1983 });
+    if (sync.toBlock >= receipt.blockNumber) return sync;
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+  }
+  throw new Error(`Chain sync did not reach block ${receipt.blockNumber}`);
+}
 
 async function main() {
   const provider = new JsonRpcProvider(RPC_URL);
@@ -55,6 +67,7 @@ async function main() {
   const freight = Wallet.createRandom(); // Leg 1: Logistics Carrier
   const qa = new Wallet(Wallet.createRandom().privateKey, provider); // Co-Approver (2-of-2)
   const auditor = Wallet.createRandom(); // Compliance Observer
+  const verifier = Wallet.createRandom(); // Operator QIE ID verifier, separate from every business (RT-B-001)
 
   console.log("=== 5-WALLET B2B IMPORT/EXPORT FLOW (QIE TESTNET 1983) ===");
   console.log("acme.qie     (Buyer)   :", acme.address);
@@ -63,7 +76,7 @@ async function main() {
   console.log("qa.qie       (QA Appr) :", qa.address);
   console.log("auditor.qie  (Auditor) :", auditor.address);
 
-  // Fund qa.qie with 0.002 QIE for on-chain 2-of-2 approveLeg tx
+  // Fund qa.qie with 0.002 QIE for on-chain 2-of-2 approveTransfer tx
   const qaGasTx = await acme.sendTransaction({ to: qa.address, value: parseEther("0.002") });
   await qaGasTx.wait();
   console.log("Funded qa.qie gas tx   :", qaGasTx.hash);
@@ -74,16 +87,19 @@ async function main() {
     FRT: "qie_live_frt_03",
     QA: "qie_live_qa_04",
     AUD: "qie_live_aud_05",
+    VER: "qie_live_ver_06",
   };
 
   const app = await buildApp({
     dbPath: ":memory:",
+    verifierAddresses: [verifier.address],
     apiKeys: {
       [KEYS.ACME]: { actorAddress: acme.address, qieId: "acme.qie" },
       [KEYS.SUP]: { actorAddress: supplier.address, qieId: "supplier.qie" },
       [KEYS.FRT]: { actorAddress: freight.address, qieId: "freight.qie" },
       [KEYS.QA]: { actorAddress: qa.address, qieId: "qa.qie" },
       [KEYS.AUD]: { actorAddress: auditor.address, qieId: "auditor.qie" },
+      [KEYS.VER]: { actorAddress: verifier.address, qieId: "verifier.qie" },
     },
     qiePassAdapter: new StaticQiePassAdapter([
       acme.address,
@@ -104,6 +120,7 @@ async function main() {
   const supClient = new ChartaClient({ baseUrl, apiKey: KEYS.SUP, signer: supplier });
   const frtClient = new ChartaClient({ baseUrl, apiKey: KEYS.FRT, signer: freight });
   const audClient = new ChartaClient({ baseUrl, apiKey: KEYS.AUD, signer: auditor });
+  const verClient = new ChartaClient({ baseUrl, apiKey: KEYS.VER, signer: verifier });
 
   try {
     // 1. Establish .qie Businesses
@@ -125,23 +142,15 @@ async function main() {
       jurisdiction: "HK",
       spendingPubKey: freight.signingKey.publicKey,
     });
-    console.log("\n[1] Established acme.qie, supplier.qie, freight.qie");
+    // Payouts need operator-verified QIE IDs. The separate verifier key verifies all three (RT-B-001).
+    await verClient.verifyQieId("acme.qie");
+    await verClient.verifyQieId("supplier.qie");
+    await verClient.verifyQieId("freight.qie");
+    console.log("\n[1] Established acme.qie, supplier.qie, freight.qie; verified all three");
 
-    // 2. Pick field-compatible dealId so Leg 1 can run live Groth16 JoinSplit on the same deal
-    const SNARK_FIELD = 21888242871839275222246405745257275088548364400416034343698204186575808495617n;
-    let dealId = "";
-    let dealIdBytes32 = "";
-    for (let i = 0; i < 100; i++) {
-      const candidate = `IMPORT-PO-${Date.now()}-${i}`;
-      const h = keccak256(toUtf8Bytes(candidate));
-      if (BigInt(h) < SNARK_FIELD) {
-        dealId = candidate;
-        dealIdBytes32 = h;
-        break;
-      }
-    }
-    if (!dealId) throw new Error("Could not find field-compatible dealId");
-
+    // 2. Create the 3-leg deal. The API returns dealIdBytes32 and dealSalt. The vault checks
+    //    dealIdBytes32 == computeDealId(acme, dealSalt), so no hash-and-retry search is needed.
+    const dealId = `IMPORT-PO-${Date.now()}`;
     const expiresAt = Math.floor(Date.now() / 1000) + 7200;
     const totalAmount = 100_000_000n; // 100.00 MockQUSDC (70 Factory + 20 Freight + 10 Margin)
 
@@ -201,9 +210,10 @@ async function main() {
         ],
       },
       `idem-${dealId}`
-    )) as { dealId: string; dealIdBytes32: string; dealRoot: string };
+    )) as { dealId: string; dealIdBytes32: string; dealSalt: string; dealRoot: string };
+    const dealIdBytes32 = created.dealIdBytes32;
 
-    console.log("\n[2] Created 3-leg deal:", created.dealId, "| Root:", created.dealRoot);
+    console.log("\n[2] Created 3-leg deal:", created.dealId, "| Root:", created.dealRoot, "| dealSalt:", created.dealSalt);
 
     // 3. Side-by-Side Scoped Views
     const acmeView = (await acmeClient.getScopedView(dealId)) as { legs: Array<Record<string, unknown>> };
@@ -229,7 +239,7 @@ async function main() {
         legIndex: number;
         amountBaseUnits: string;
         terms: Record<string, string>;
-        stealthEnvelope: { stealthAddress: string; commitment: string };
+        stealthEnvelope: { stealthAddress: string; commitment: string; salt: string; nullifier: string };
       }>;
     };
     const audView = (await audClient.getScopedView(dealId)) as {
@@ -278,28 +288,8 @@ async function main() {
     }
     console.log("  - supplier.qie E2EE blob:", decryptedBlob, "| Stealth:", leg0.stealthEnvelope.stealthAddress);
 
-    // 4. Prepare Poseidon Commitment for Leg 1 (JoinSplit 20.00 -> 15.00 Carrier + 5.00 Customs)
-    const poseidon = await buildPoseidon();
-    const F = poseidon.F;
-    const pHash = (arr: bigint[]): bigint => BigInt(F.toString(poseidon(arr)));
-    const dealIdField = BigInt(dealIdBytes32);
-
-    const jsInAmt = 20_000_000n;
-    const jsInStealth = BigInt(frtView.legs[0].stealthEnvelope.stealthAddress);
-    const jsInSalt = 555555n;
-    const jsInSecret = 666666n;
-    const jsInCommitment = pHash([dealIdField, 1n, jsInStealth, jsInAmt, jsInSalt]);
-    const jsInNullifier = pHash([jsInCommitment, jsInSecret]);
-
-    const jsOutAmt0 = 15_000_000n;
-    const jsOutStealth0 = BigInt(Wallet.createRandom().address);
-    const jsOutSalt0 = 777777n;
-    const jsOutComm0 = pHash([dealIdField, 1n, jsOutStealth0, jsOutAmt0, jsOutSalt0]);
-
-    const jsOutAmt1 = 5_000_000n;
-    const jsOutStealth1 = BigInt(Wallet.createRandom().address);
-    const jsOutSalt1 = 888888n;
-    const jsOutComm1 = pHash([dealIdField, 1n, jsOutStealth1, jsOutAmt1, jsOutSalt1]);
+    // 4. Leg 1 commitment: freight.qie's API stealth envelope, so the leg 1 claim can prove it on-chain.
+    const frtEnv = frtView.legs[0].stealthEnvelope;
 
     const leg2Commitment = acmeView.legs[2].stealthEnvelope
       ? (acmeView.legs[2].stealthEnvelope as { commitment: string }).commitment
@@ -318,10 +308,11 @@ async function main() {
     await (await qusdc.approve(VAULT_ADDRESS, totalAmount)).wait();
     const fundTx = await vaultAcme.createAndFundDeal(
       dealIdBytes32,
+      created.dealSalt,
       created.dealRoot,
       totalAmount,
       expiresAt,
-      [leg0.stealthEnvelope.commitment, toBeHex(jsInCommitment, 32), leg2Commitment],
+      [leg0.stealthEnvelope.commitment, frtEnv.commitment, leg2Commitment],
       [2, 1, 1]
     );
     await fundTx.wait();
@@ -333,16 +324,23 @@ async function main() {
     await (await vaultAcme.grantMandate(dealIdBytes32, supplier.address, 1n, 70_000_000n, expiresAt)).wait();
     await (await vaultAcme.grantMandate(dealIdBytes32, freight.address, 2n, 20_000_000n, expiresAt)).wait();
 
-    const appAcme0 = await vaultAcme.approveLeg(dealIdBytes32, 0);
+    // Each approval signs one exact transfer digest. Leg 0 is the stealth claim below.
+    const claimDigest0 = await vaultAcme.claimApprovalDigest(
+      dealIdBytes32,
+      0,
+      leg0.stealthEnvelope.commitment,
+      leg0.stealthEnvelope.nullifier,
+      leg0.stealthEnvelope.stealthAddress,
+      70_000_000n
+    );
+    const appAcme0 = await vaultAcme.approveTransfer(dealIdBytes32, 0, claimDigest0);
     await appAcme0.wait();
-    const appQa0 = await vaultQa.approveLeg(dealIdBytes32, 0);
+    const appQa0 = await vaultQa.approveTransfer(dealIdBytes32, 0, claimDigest0);
     await appQa0.wait();
-    const appAcme1 = await vaultAcme.approveLeg(dealIdBytes32, 1);
-    await appAcme1.wait();
-    console.log("[5] 2-of-2 Approved Leg 0 (acme.qie + qa.qie) & Leg 1:", appQa0.hash);
+    console.log("[5] 2-of-2 Approved Leg 0 claim digest (acme.qie + qa.qie):", appQa0.hash);
 
     const syncSvc = (app as unknown as { chainSyncService: ChainSyncService }).chainSyncService;
-    await pollVaultEvents(RPC_URL, VAULT_ADDRESS, syncSvc);
+    await syncThroughTx(syncSvc, appQa0.hash);
 
     // 7. Settle Leg 0 via Gasless Stealth Claim (70.00 MockQUSDC)
     const deadline = Math.floor(Date.now() / 1000) + 1800;
@@ -380,53 +378,55 @@ async function main() {
     const stealthBal = (await qusdc.balanceOf(leg0.stealthEnvelope.stealthAddress)) as bigint;
     console.log("[6] Leg 0 Stealth Claim tx:", claimTx.txHash, "| Stealth bal:", stealthBal.toString());
 
-    // 8. Settle Leg 1 via Live Groth16 JoinSplit (20.00 -> 15.00 + 5.00 confidential notes)
-    const { proof } = await snarkjs.groth16.fullProve(
-      {
-        dealId: dealIdField.toString(),
-        legIndex: "1",
-        inCommitment: jsInCommitment.toString(),
-        inNullifier: jsInNullifier.toString(),
-        outCommitment0: jsOutComm0.toString(),
-        outCommitment1: jsOutComm1.toString(),
-        inAmount: jsInAmt.toString(),
-        inStealthAddr: jsInStealth.toString(),
-        inSalt: jsInSalt.toString(),
-        inSecret: jsInSecret.toString(),
-        outAmount0: jsOutAmt0.toString(),
-        outStealthAddr0: jsOutStealth0.toString(),
-        outSalt0: jsOutSalt0.toString(),
-        outAmount1: jsOutAmt1.toString(),
-        outStealthAddr1: jsOutStealth1.toString(),
-        outSalt1: jsOutSalt1.toString(),
-      },
-      "../circuits/build/joinsplit_js/joinsplit.wasm",
-      "../circuits/build/joinsplit_final.zkey"
+    // 8. Settle Leg 1 via gasless stealth claim (20.00 MockQUSDC) for freight.qie. An API-created deal takes
+    //    payouts only. The on-chain PLONK confidential split runs in scripts/testnet-joinsplit-e2e.mjs.
+    const frtDeadline = Math.floor(Date.now() / 1000) + 1800;
+    const leg1Digest = await vaultAcme.claimApprovalDigest(
+      dealIdBytes32,
+      1,
+      frtEnv.commitment,
+      frtEnv.nullifier,
+      frtEnv.stealthAddress,
+      20_000_000n
     );
-    const pA = [BigInt(proof.pi_a[0]), BigInt(proof.pi_a[1])];
-    const pB = [
-      [BigInt(proof.pi_b[0][1]), BigInt(proof.pi_b[0][0])],
-      [BigInt(proof.pi_b[1][1]), BigInt(proof.pi_b[1][0])],
-    ];
-    const pC = [BigInt(proof.pi_c[0]), BigInt(proof.pi_c[1])];
-    const encodedProof = AbiCoder.defaultAbiCoder().encode(
-      ["uint256[2]", "uint256[2][2]", "uint256[2]"],
-      [pA, pB, pC]
-    );
+    const appAcme1 = await vaultAcme.approveTransfer(dealIdBytes32, 1, leg1Digest);
+    await appAcme1.wait();
+    console.log("[7a] Acme approved leg 1 claim digest:", appAcme1.hash);
 
-    const jsTx = await frtClient.relayJoinSplit(dealId, {
+    const frtClaimSig = await freight.signTypedData(
+      { name: "ConfidentialDealVault", version: "1", chainId: 1983, verifyingContract: VAULT_ADDRESS },
+      {
+        ClaimToStealth: [
+          { name: "dealId", type: "bytes32" },
+          { name: "legIndex", type: "uint8" },
+          { name: "stealthAddress", type: "address" },
+          { name: "amount", type: "uint256" },
+          { name: "salt", type: "bytes32" },
+          { name: "actor", type: "address" },
+          { name: "deadline", type: "uint256" },
+        ],
+      },
+      {
+        dealId: dealIdBytes32,
+        legIndex: 1,
+        stealthAddress: frtEnv.stealthAddress,
+        amount: 20_000_000n,
+        salt: frtEnv.salt,
+        actor: freight.address,
+        deadline: frtDeadline,
+      }
+    );
+    const frtClaimTx = await frtClient.relayClaim(dealId, {
       legIndex: 1,
-      inCommitment: toBeHex(jsInCommitment, 32),
-      inNullifier: toBeHex(jsInNullifier, 32),
-      outCommitments: [toBeHex(jsOutComm0, 32), toBeHex(jsOutComm1, 32)],
-      encryptedNotes: [
-        encryptEnvelope(freight.signingKey.publicKey, JSON.stringify({ amount: "15000000" })),
-        encryptEnvelope(decrypted.signingKey.publicKey, JSON.stringify({ amount: "5000000" })),
-      ],
-      proof: encodedProof,
+      stealthAddress: frtEnv.stealthAddress,
+      amountBaseUnits: "20000000",
+      salt: frtEnv.salt,
+      deadline: frtDeadline,
+      signature: frtClaimSig,
     });
-    await pollVaultEvents(RPC_URL, VAULT_ADDRESS, syncSvc);
-    console.log("[7] Leg 1 Groth16 JoinSplit tx:", jsTx.txHash);
+    await syncThroughTx(syncSvc, frtClaimTx.txHash);
+    const frtStealthBal = (await qusdc.balanceOf(frtEnv.stealthAddress)) as bigint;
+    console.log("[7] Leg 1 Stealth Claim tx:", frtClaimTx.txHash, "| Stealth bal:", frtStealthBal.toString());
 
     // 9. Cross-Party Receipt Isolation (freight.qie cannot read supplier.qie receipt -> 403)
     let isolationStatus = 0;
