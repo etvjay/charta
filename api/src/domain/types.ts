@@ -29,19 +29,32 @@ export interface DealLegInput {
   redactedFieldsForObserver: string[];
 }
 
+/** Approvers of one transfer digest, in first-approval order. */
+export interface TransferApproval {
+  transferDigest: string;
+  approvedBy: string[];
+  /** Vault-authoritative approval count from the last chain read. Absent until the first read. */
+  approvedByCount?: number;
+}
+
 export interface StoredDealLeg extends DealLegInput {
   dealId: string;
   stealthEnvelope: StealthEnvelope;
   merkleLeaf: string;
   merkleProof: string[];
-  approvedBy: string[];
+  /** Absent on legacy rows, which read as no approvals. */
+  transferApprovals?: TransferApproval[];
   settledTxHash?: string;
+  /** The threshold the creator declared. approvalThreshold holds the vault value once a chain read has run. */
+  declaredThreshold?: number;
 }
 
 export interface CreateDealInput {
   dealId: string;
   expiresAt: number;
   requireVerifiedKyc?: boolean;
+  /** Optional 0x + 64 hex. Absent: the server generates 32 random bytes. */
+  dealSalt?: string;
   legs: DealLegInput[];
 }
 
@@ -55,6 +68,7 @@ export interface DealRecord {
   expiresAt: number;
   status: DealStatus;
   createdAt: string;
+  dealSalt?: string;
 }
 
 export interface ScopedLegView {
@@ -63,8 +77,11 @@ export interface ScopedLegView {
   title: string;
   actorQieId?: string;
   amountBaseUnits: string;
+  /** Vault threshold once a chain read has run; the creator's value before that. */
   approvalThreshold: number;
-  approvedBy: string[];
+  /** The threshold the creator declared when the deal was created. */
+  declaredThreshold?: number;
+  transferApprovals: TransferApproval[];
   terms: Record<string, string>;
   encryptedTermsBlob?: string;
   stealthEnvelope?: StealthEnvelope;

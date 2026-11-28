@@ -1,6 +1,6 @@
-import type { SqliteDb } from "../db/sqlite.js";
+import type { DbClient } from "../db/client.js";
 import type { IQiePassAdapter } from "../adapters/qiePassAdapter.js";
-import type { ApiKeyIdentity, CreateDealInput } from "../domain/types.js";
+import type { ApiKeyIdentity, CreateDealInput, ScopedLegView } from "../domain/types.js";
 import { DealService, HttpError } from "./dealService.js";
 
 export interface CompliancePolicy {
@@ -19,6 +19,17 @@ export interface AuditEventRecord {
   createdAt: string;
 }
 
+/** One leg in the compliance report. Approvals are counted per transfer digest; signers are not listed. */
+export interface ComplianceAuthorizedLeg {
+  legIndex: number;
+  role: ScopedLegView["role"];
+  actorQieId: string | null;
+  amountBaseUnits: string;
+  approvalThreshold: number;
+  transferApprovals: { transferDigest: string; approvedByCount: number }[];
+  settledTxHash: string | null;
+}
+
 export interface ComplianceVerdict {
   passed: boolean;
   kycChecked: boolean;
@@ -32,24 +43,23 @@ export class ComplianceService {
   private readonly blockedSet: Set<string>;
 
   constructor(
-    private readonly db: SqliteDb,
+    private readonly db: DbClient,
     private readonly policy: CompliancePolicy = {}
   ) {
     this.blockedSet = new Set((policy.blockedAddresses ?? []).map((a) => a.toLowerCase()));
   }
 
-  recordAuditEvent(
+  async recordAuditEvent(
     dealId: string,
     actorAddress: string,
     action: string,
     detail: Record<string, unknown> = {}
-  ): void {
-    this.db
-      .prepare(
-        `INSERT INTO audit_events (deal_id, actor_address, action, detail_json, created_at)
-         VALUES (?, ?, ?, ?, ?)`
-      )
-      .run(dealId, actorAddress, action, JSON.stringify(detail), new Date().toISOString());
+  ): Promise<void> {
+    await this.db.run(
+      `INSERT INTO audit_events (deal_id, actor_address, action, detail_json, created_at)
+       VALUES (?, ?, ?, ?, ?)`,
+      [dealId, actorAddress, action, JSON.stringify(detail), new Date().toISOString()]
+    );
   }
 
   async evaluateDealCompliance(
@@ -77,7 +87,7 @@ export class ComplianceService {
           checkedParticipants,
           reason: `Participant ${addr} is on the compliance denylist`,
         };
-        this.recordAuditEvent(input.dealId, originatorAddress, "COMPLIANCE_DENYLIST_HIT", {
+        await this.recordAuditEvent(input.dealId, originatorAddress, "COMPLIANCE_DENYLIST_HIT", {
           blockedAddress: addr,
         });
         return verdict;
@@ -88,7 +98,7 @@ export class ComplianceService {
       this.policy.maxDealAmountBaseUnits &&
       total > BigInt(this.policy.maxDealAmountBaseUnits)
     ) {
-      this.recordAuditEvent(input.dealId, originatorAddress, "COMPLIANCE_CAP_EXCEEDED", {
+      await this.recordAuditEvent(input.dealId, originatorAddress, "COMPLIANCE_CAP_EXCEEDED", {
         totalAmountBaseUnits: total.toString(),
         maxDealAmountBaseUnits: this.policy.maxDealAmountBaseUnits,
       });
@@ -117,7 +127,7 @@ export class ComplianceService {
       for (const addr of checkedParticipants) {
         const ok = await qiePassAdapter.isVerified(addr);
         if (!ok) {
-          this.recordAuditEvent(input.dealId, originatorAddress, "COMPLIANCE_KYC_FAILED", {
+          await this.recordAuditEvent(input.dealId, originatorAddress, "COMPLIANCE_KYC_FAILED", {
             unverifiedAddress: addr,
           });
           return {
@@ -132,7 +142,7 @@ export class ComplianceService {
       }
     }
 
-    this.recordAuditEvent(input.dealId, originatorAddress, "COMPLIANCE_SCREENING_PASSED", {
+    await this.recordAuditEvent(input.dealId, originatorAddress, "COMPLIANCE_SCREENING_PASSED", {
       kycChecked: mustVerifyKyc,
       travelRuleTriggered,
       participantCount: checkedParticipants.length,
@@ -147,20 +157,19 @@ export class ComplianceService {
     };
   }
 
-  getAuditTrail(dealId: string, isOriginator = true): AuditEventRecord[] {
-    const rows = this.db
-      .prepare(
-        `SELECT id, deal_id, actor_address, action, detail_json, created_at
-         FROM audit_events WHERE deal_id = ? ORDER BY id ASC`
-      )
-      .all(dealId) as Array<{
+  async getAuditTrail(dealId: string, isOriginator = true): Promise<AuditEventRecord[]> {
+    const rows = await this.db.query<{
       id: number;
       deal_id: string;
       actor_address: string;
       action: string;
       detail_json: string;
       created_at: string;
-    }>;
+    }>(
+      `SELECT id, deal_id, actor_address, action, detail_json, created_at
+       FROM audit_events WHERE deal_id = ? ORDER BY id ASC`,
+      [dealId]
+    );
 
     const SENSITIVE_KEYS = new Set([
       "totalAmountBaseUnits",
@@ -179,7 +188,7 @@ export class ComplianceService {
             Object.entries(parsedDetail).filter(([k]) => !SENSITIVE_KEYS.has(k))
           );
       return {
-        id: r.id,
+        id: Number(r.id),
         dealId: r.deal_id,
         actorAddress: isOriginator ? r.actor_address : "REDACTED",
         action: r.action,
@@ -189,16 +198,16 @@ export class ComplianceService {
     });
   }
 
-  generateComplianceReport(
+  async generateComplianceReport(
     dealId: string,
     viewer: ApiKeyIdentity,
     dealService: DealService
-  ): Record<string, unknown> {
-    const view = dealService.getScopedView(dealId, viewer);
-    const deal = dealService.getDealRecord(dealId);
+  ): Promise<Record<string, unknown>> {
+    const view = await dealService.getScopedView(dealId, viewer);
+    const deal = await dealService.getDealRecord(dealId);
     const isOriginator =
       deal.originatorAddress.toLowerCase() === viewer.actorAddress.toLowerCase();
-    const auditTrail = this.getAuditTrail(dealId, isOriginator);
+    const auditTrail = await this.getAuditTrail(dealId, isOriginator);
 
     return {
       reportVersion: "charta-compliance-v1",
@@ -211,13 +220,19 @@ export class ComplianceService {
       viewerAddress: viewer.actorAddress,
       viewerQieId: viewer.qieId,
       totalAmountBaseUnits: isOriginator ? deal.totalAmountBaseUnits : "REDACTED",
-      authorizedLegs: view.legs.map((l) => ({
+      authorizedLegs: view.legs.map((l): ComplianceAuthorizedLeg => ({
         legIndex: l.legIndex,
         role: l.role,
         actorQieId: l.actorQieId ?? null,
         amountBaseUnits: l.amountBaseUnits,
         approvalThreshold: l.approvalThreshold,
-        approvedByCount: l.approvedBy.length,
+        // approvedByCount is the vault-mirrored count, the figure the scoped view shows. approvedBy is the approval
+        // history from the event ledger and can still list a signer the vault has revoked. The history length is
+        // used only before the first vault read.
+        transferApprovals: l.transferApprovals.map((t) => ({
+          transferDigest: t.transferDigest,
+          approvedByCount: t.approvedByCount ?? t.approvedBy.length,
+        })),
         settledTxHash: l.settledTxHash ?? null,
       })),
       auditTrail,

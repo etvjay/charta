@@ -1,10 +1,21 @@
+import { createHash } from "node:crypto";
 import { verifyMessage } from "ethers";
 import type { FastifyRequest } from "fastify";
 import type { ApiKeyIdentity } from "../domain/types.js";
-import type { SqliteDb } from "../db/sqlite.js";
+import type { DbClient } from "../db/client.js";
 import type { ApiKeyService, ManagedApiKey, OrgRole } from "./apiKeyService.js";
 
+declare module "fastify" {
+  interface FastifyRequest {
+    /** Raw request body bytes exactly as received. Set by the body parsers in app.ts. */
+    rawBody?: Buffer;
+  }
+}
+
 const AUTH_MAX_AGE_MS = 5 * 60 * 1000;
+const AUTH_CLOCK_SKEW_MS = 60 * 1000;
+/** A nonce can only be replayed while its signed timestamp is inside the window, so older rows are dead. */
+export const AUTH_NONCE_RETENTION_MS = AUTH_MAX_AGE_MS + AUTH_CLOCK_SKEW_MS;
 
 export class AuthError extends Error {
   constructor(
@@ -16,12 +27,31 @@ export class AuthError extends Error {
   }
 }
 
-export function verifyDualFactorAuth(
+/** SHA-256 hex of the raw body bytes. An absent body hashes as the empty string. */
+export function bodySha256Hex(rawBody: Buffer | undefined): string {
+  return createHash("sha256").update(rawBody ?? Buffer.alloc(0)).digest("hex");
+}
+
+/**
+ * SPEC B signed message: QIE-DEAL-API:METHOD:url:timestamp:nonce:bodySha256.
+ * url is req.url (path and query exactly as sent).
+ */
+export function buildAuthChallenge(
+  method: string,
+  url: string,
+  timestampRaw: string,
+  nonce: string,
+  rawBody: Buffer | undefined
+): string {
+  return `QIE-DEAL-API:${method.toUpperCase()}:${url}:${timestampRaw}:${nonce}:${bodySha256Hex(rawBody)}`;
+}
+
+export async function verifyDualFactorAuth(
   req: FastifyRequest,
   keySource: ApiKeyService | Record<string, ApiKeyIdentity>,
-  db?: SqliteDb,
+  db?: DbClient,
   allowedRoles?: OrgRole[]
-): ManagedApiKey {
+): Promise<ManagedApiKey> {
   const apiKey = req.headers["x-api-key"];
   const walletAddress = req.headers["x-wallet-address"];
   const signature = req.headers["x-wallet-signature"];
@@ -34,14 +64,23 @@ export function verifyDualFactorAuth(
     typeof signature !== "string" ||
     typeof timestampRaw !== "string" ||
     typeof nonce !== "string" ||
-    nonce.length < 8
+    nonce.length < 8 ||
+    nonce.length > 128
   ) {
     throw new AuthError("Missing dual-factor authentication headers");
   }
 
+  // GET and HEAD carry no body. A body is not hashed or signed, so it is refused before any signature check.
+  if (req.method === "GET" || req.method === "HEAD") {
+    const contentLength = req.headers["content-length"];
+    if ((contentLength !== undefined && contentLength !== "0") || req.headers["transfer-encoding"] !== undefined) {
+      throw new AuthError("Request body not allowed on GET or HEAD", 400);
+    }
+  }
+
   let keyRecord: ManagedApiKey | null = null;
   if ("resolveKey" in keySource && typeof keySource.resolveKey === "function") {
-    keyRecord = (keySource as ApiKeyService).resolveKey(apiKey);
+    keyRecord = await (keySource as ApiKeyService).resolveKey(apiKey);
   } else {
     const staticRec = (keySource as Record<string, ApiKeyIdentity>)[apiKey];
     if (staticRec) {
@@ -60,12 +99,15 @@ export function verifyDualFactorAuth(
     throw new AuthError("Invalid or revoked API key");
   }
 
+  if (!/^\d{1,15}$/.test(timestampRaw)) {
+    throw new AuthError("Expired or invalid auth timestamp");
+  }
   const timestamp = Number(timestampRaw);
-  if (!Number.isFinite(timestamp) || Math.abs(Date.now() - timestamp) > AUTH_MAX_AGE_MS) {
+  if (Math.abs(Date.now() - timestamp) > AUTH_MAX_AGE_MS) {
     throw new AuthError("Expired or invalid auth timestamp");
   }
 
-  const challenge = `QIE-DEAL-API:${req.method.toUpperCase()}:${req.url}:${timestampRaw}:${nonce}`;
+  const challenge = buildAuthChallenge(req.method, req.url, timestampRaw, nonce, req.rawBody);
 
   let recovered: string;
   try {
@@ -83,17 +125,18 @@ export function verifyDualFactorAuth(
 
   if (db) {
     const actorKey = keyRecord.actorAddress.toLowerCase();
-    const existing = db
-      .prepare("SELECT nonce FROM auth_nonces WHERE actor_address = ? AND nonce = ?")
-      .get(actorKey, nonce) as { nonce: string } | undefined;
-    if (existing) {
+    // created_at_ms holds the signed timestamp, so pruning by it removes only nonces that can no
+    // longer pass the timestamp check.
+    await db.run("DELETE FROM auth_nonces WHERE created_at_ms < ?", [Date.now() - AUTH_NONCE_RETENTION_MS]);
+    // Atomic insert: a replayed (actor, nonce) pair conflicts and inserts nothing.
+    const inserted = await db.run(
+      `INSERT INTO auth_nonces (actor_address, nonce, created_at_ms) VALUES (?, ?, ?)
+       ON CONFLICT (actor_address, nonce) DO NOTHING`,
+      [actorKey, nonce, timestamp]
+    );
+    if (inserted.changes === 0) {
       throw new AuthError("Auth nonce already used");
     }
-    db.prepare("INSERT INTO auth_nonces (actor_address, nonce, created_at_ms) VALUES (?, ?, ?)").run(
-      actorKey,
-      nonce,
-      Date.now()
-    );
   }
 
   if (allowedRoles && !allowedRoles.includes(keyRecord.role)) {

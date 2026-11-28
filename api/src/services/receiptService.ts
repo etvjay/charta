@@ -12,14 +12,14 @@ export function format6Decimals(baseUnits: string): string {
 export class ReceiptService {
   constructor(private readonly dealService: DealService) {}
 
-  generateScopedReceipt(dealId: string, legIndex: number, viewer: ApiKeyIdentity) {
-    const view = this.dealService.getScopedView(dealId, viewer);
+  async generateScopedReceipt(dealId: string, legIndex: number, viewer: ApiKeyIdentity) {
+    const view = await this.dealService.getScopedView(dealId, viewer);
     const leg = view.legs.find((l) => l.legIndex === legIndex);
     if (!leg) {
       throw new HttpError(403, `Forbidden: caller is not authorized for leg ${legIndex}`);
     }
 
-    const stored = this.dealService.getAllStoredLegs(dealId).find((l) => l.legIndex === legIndex);
+    const stored = (await this.dealService.getAllStoredLegs(dealId)).find((l) => l.legIndex === legIndex);
     if (!stored) {
       throw new HttpError(404, `Leg ${legIndex} not found`);
     }

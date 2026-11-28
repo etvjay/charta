@@ -1,15 +1,16 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ApiKeyIdentity, CreateDealInput } from "../domain/types.js";
-import type { SqliteDb } from "../db/sqlite.js";
+import type { DbClient } from "../db/client.js";
 import { verifyDualFactorAuth, AuthError } from "../auth/dualFactorAuth.js";
 import { ApiKeyService, type OrgRole } from "../auth/apiKeyService.js";
 import { RateLimiter } from "../middleware/rateLimiter.js";
 import { DealService, HttpError } from "../services/dealService.js";
 import { ReceiptService } from "../services/receiptService.js";
-import { WebhookService, type WebhookEventType } from "../services/webhookService.js";
+import { WebhookService, WebhookConfigError, type WebhookEventType } from "../services/webhookService.js";
+import { WebhookTargetError } from "../net/webhookTarget.js";
 import { ComplianceService } from "../services/complianceService.js";
 import { QieIdService } from "../services/qieIdService.js";
-import { requireX402Payment, type X402Config } from "../middleware/x402.js";
+import { requireX402Payment, settleX402Payment, type X402Config } from "../middleware/x402.js";
 import type { IRelayerAdapter } from "../services/chainSyncService.js";
 import { QiedexAdapter } from "../adapters/qiedexAdapter.js";
 import type { IQiePassAdapter } from "../adapters/qiePassAdapter.js";
@@ -17,12 +18,59 @@ import { parsePain001ToDeal, type Pain001ActorMapping } from "../adapters/pain00
 
 const EVM_ADDRESS_SCHEMA = { type: "string", pattern: "^0x[a-fA-F0-9]{40}$" };
 
+/** Fixed client message for relayer or RPC failures. The underlying error is never sent. */
+const RELAYER_UNAVAILABLE_MESSAGE = "Relayer temporarily unavailable";
+
+/**
+ * Sends an error that carries a client status (HttpError, or any error with a 4xx statusCode).
+ * Returns null for anything else, so the caller rethrows and the app-level handler returns a generic 500.
+ */
+function sendClientError(reply: FastifyReply, err: unknown): FastifyReply | null {
+  if (err instanceof HttpError) return reply.code(err.statusCode).send({ error: err.message });
+  const status = (err as { statusCode?: unknown } | null)?.statusCode;
+  if (typeof status === "number" && status >= 400 && status <= 499) {
+    return reply.code(status).send({ error: (err as Error).message });
+  }
+  return null;
+}
+
+/**
+ * Runs one relayer call. An HttpError keeps its status. Any other failure (RPC, network, unknown)
+ * becomes a fixed 503 without detail. Returns undefined when the reply has already been sent.
+ */
+async function callRelayer<T>(req: FastifyRequest, reply: FastifyReply, call: () => Promise<T>): Promise<T | undefined> {
+  try {
+    return await call();
+  } catch (err) {
+    if (err instanceof HttpError) {
+      reply.code(err.statusCode).send({ error: err.message });
+      return undefined;
+    }
+    req.log.warn("relayer call failed");
+    reply.code(503).send({ error: RELAYER_UNAVAILABLE_MESSAGE });
+    return undefined;
+  }
+}
+
+function idempotencyKeyOf(req: FastifyRequest): string | undefined {
+  const raw = req.headers["idempotency-key"];
+  return typeof raw === "string" ? raw : undefined;
+}
+
+// API-created legs commit with keccak256 (stealth envelopes), which the JoinSplit circuit cannot verify.
+// Keep the relay off until legs can be created with Poseidon commitments, so the relayer never sends a
+// transaction that would always revert.
+const JOINSPLIT_RELAY_ENABLED = false;
+const JOINSPLIT_RELAY_DISABLED_MESSAGE =
+  "Confidential JoinSplit relay is disabled: this API creates legs with keccak256 commitments, which the JoinSplit circuit cannot verify. Payouts use claimToStealthBySig.";
+
 const createDealSchema = {
   body: {
     type: "object",
     required: ["dealId", "expiresAt", "legs"],
     properties: {
       dealId: { type: "string", minLength: 3, maxLength: 64 },
+      dealSalt: { type: "string", pattern: "^0x[a-fA-F0-9]{64}$" },
       expiresAt: { type: "integer", minimum: 1 },
       requireVerifiedKyc: { type: "boolean" },
       legs: {
@@ -48,10 +96,10 @@ const createDealSchema = {
             actorAddress: EVM_ADDRESS_SCHEMA,
             actorQieId: { type: "string" },
             actorSpendingPubKey: { type: "string", pattern: "^0x[a-fA-F0-9]{66,130}$" },
-            observerAddresses: { type: "array", items: EVM_ADDRESS_SCHEMA },
-            amountBaseUnits: { type: "string", pattern: "^[0-9]{1,15}$" },
+            observerAddresses: { type: "array", maxItems: 64, items: EVM_ADDRESS_SCHEMA },
+            amountBaseUnits: { type: "string", pattern: "^(0|[1-9][0-9]{0,14})$" },
             approvalThreshold: { type: "integer", minimum: 1, maximum: 255 },
-            approverAddresses: { type: "array", items: EVM_ADDRESS_SCHEMA },
+            approverAddresses: { type: "array", maxItems: 16, items: EVM_ADDRESS_SCHEMA },
             terms: { type: "object", additionalProperties: { type: "string" } },
             encryptedTermsBlob: { type: "string" },
             redactedFieldsForActor: { type: "array", items: { type: "string" } },
@@ -81,9 +129,29 @@ const pain001Schema = {
     required: ["xml", "actorMapping", "expiresAt"],
     properties: {
       xml: { type: "string", minLength: 10, maxLength: 512_000 },
+      dealSalt: { type: "string", pattern: "^0x[a-fA-F0-9]{64}$" },
       expiresAt: { type: "integer", minimum: 1 },
       requireVerifiedKyc: { type: "boolean" },
       actorMapping: { type: "object" },
+    },
+  },
+};
+
+const WEBHOOK_EVENT_TYPES = ["deal.funded", "leg.approved", "leg.settled", "deal.expired"];
+
+const webhookSchema = {
+  body: {
+    type: "object",
+    required: ["url", "events"],
+    properties: {
+      url: { type: "string", minLength: 1, maxLength: 2048 },
+      events: {
+        type: "array",
+        minItems: 1,
+        maxItems: 4,
+        uniqueItems: true,
+        items: { type: "string", enum: WEBHOOK_EVENT_TYPES },
+      },
     },
   },
 };
@@ -153,25 +221,27 @@ export interface RouteDeps {
   relayerAdapter?: IRelayerAdapter;
   qiePassAdapter?: IQiePassAdapter;
   x402Config?: X402Config;
-  db: SqliteDb;
+  db: DbClient;
+  /** Lowercased addresses allowed to verify QIE IDs. Empty means nobody. */
+  verifierAddresses?: string[];
 }
 
-function authenticateAndRateLimit(
+async function authenticateAndRateLimit(
   req: FastifyRequest,
   reply: FastifyReply,
   deps: RouteDeps,
   allowedRoles?: OrgRole[]
-): ApiKeyIdentity | null {
+): Promise<ApiKeyIdentity | null> {
   try {
-    const ipRl = deps.rateLimiter.consume(`ip:${req.ip}`);
+    const ipRl = await deps.rateLimiter.consume(`ip:${req.ip}`);
     if (!ipRl.allowed) {
       reply.code(429).header("Retry-After", String(ipRl.retryAfterSec)).send({
         error: "Rate limit exceeded",
       });
       return null;
     }
-    const caller = verifyDualFactorAuth(req, deps.apiKeyService, deps.db, allowedRoles);
-    const rl = deps.rateLimiter.consume(caller.keyId);
+    const caller = await verifyDualFactorAuth(req, deps.apiKeyService, deps.db, allowedRoles);
+    const rl = await deps.rateLimiter.consume(caller.keyId);
     if (!rl.allowed) {
       reply.code(429).header("Retry-After", String(rl.retryAfterSec)).send({
         error: "Rate limit exceeded",
@@ -194,27 +264,32 @@ export function registerDealRoutes(app: FastifyInstance, deps: RouteDeps) {
     "/api/orgs/keys",
     { schema: issueKeySchema },
     async (req, reply) => {
-      const caller = authenticateAndRateLimit(req, reply, deps, ["ORG_ADMIN"]);
+      const caller = await authenticateAndRateLimit(req, reply, deps, ["ORG_ADMIN"]);
       if (!caller) return;
       const { actorAddress, qieId, role } = req.body;
       if (actorAddress.toLowerCase() !== caller.actorAddress.toLowerCase()) {
         return reply.code(403).send({ error: "ORG_ADMIN may only issue keys for their own organization address" });
       }
-      const issued = deps.apiKeyService.issueKey(actorAddress, qieId, role);
+      // The qieId must be an established profile bound to the caller's address. Otherwise a key could carry another organization's name.
+      const profile = await deps.qieIdService.resolveQieId(qieId);
+      if (!profile || profile.actorAddress.toLowerCase() !== caller.actorAddress.toLowerCase()) {
+        return reply.code(403).send({ error: "qieId must be an established QIE ID bound to the caller's address" });
+      }
+      const issued = await deps.apiKeyService.issueKey(actorAddress, profile.qieId, role);
       return reply.code(201).send(issued);
     }
   );
 
   app.get("/api/orgs/keys", async (req, reply) => {
-    const caller = authenticateAndRateLimit(req, reply, deps);
+    const caller = await authenticateAndRateLimit(req, reply, deps);
     if (!caller) return;
-    return reply.code(200).send({ keys: deps.apiKeyService.listKeysForActor(caller.actorAddress) });
+    return reply.code(200).send({ keys: await deps.apiKeyService.listKeysForActor(caller.actorAddress) });
   });
 
   app.delete<{ Params: { keyId: string } }>("/api/orgs/keys/:keyId", async (req, reply) => {
-    const caller = authenticateAndRateLimit(req, reply, deps, ["ORG_ADMIN"]);
+    const caller = await authenticateAndRateLimit(req, reply, deps, ["ORG_ADMIN"]);
     if (!caller) return;
-    const ok = deps.apiKeyService.revokeKey(req.params.keyId, caller.actorAddress);
+    const ok = await deps.apiKeyService.revokeKey(req.params.keyId, caller.actorAddress);
     if (!ok) return reply.code(404).send({ error: "API key not found or not owned by caller" });
     return reply.code(200).send({ revoked: true, keyId: req.params.keyId });
   });
@@ -223,11 +298,13 @@ export function registerDealRoutes(app: FastifyInstance, deps: RouteDeps) {
   app.get<{ Querystring: { status?: string; limit?: string; offset?: string } }>(
     "/api/deals",
     async (req, reply) => {
-      const caller = authenticateAndRateLimit(req, reply, deps);
+      const caller = await authenticateAndRateLimit(req, reply, deps);
       if (!caller) return;
       const limit = req.query.limit ? Number(req.query.limit) : 20;
       const offset = req.query.offset ? Number(req.query.offset) : 0;
-      return reply.code(200).send(deps.dealService.listDealsForActor(caller, req.query.status, limit, offset));
+      return reply
+        .code(200)
+        .send(await deps.dealService.listDealsForActor(caller, req.query.status, limit, offset));
     }
   );
 
@@ -235,10 +312,14 @@ export function registerDealRoutes(app: FastifyInstance, deps: RouteDeps) {
     "/api/deals",
     { schema: createDealSchema },
     async (req, reply) => {
-      const caller = authenticateAndRateLimit(req, reply, deps, ["ORG_ADMIN", "OPERATOR", "ERP_SERVICE"]);
+      const caller = await authenticateAndRateLimit(req, reply, deps, ["ORG_ADMIN", "OPERATOR", "ERP_SERVICE"]);
       if (!caller) return;
       try {
-        const resolvedDeal = deps.qieIdService.resolveDealLegs(req.body);
+        const resolvedDeal = await deps.qieIdService.resolveDealLegs(req.body);
+        const idemKey = idempotencyKeyOf(req);
+        // Validation, idempotent replay, and duplicate checks run before compliance, so a rejected or replayed request writes no audit rows.
+        const replay = await deps.dealService.precheckCreate(resolvedDeal, caller, idemKey, "POST", "/api/deals");
+        if (replay) return reply.code(replay.statusCode).send(replay.body);
         const verdict = await deps.complianceService.evaluateDealCompliance(
           resolvedDeal,
           caller.actorAddress,
@@ -247,14 +328,11 @@ export function registerDealRoutes(app: FastifyInstance, deps: RouteDeps) {
         if (!verdict.passed) {
           return reply.code(403).send({ error: verdict.reason ?? "Compliance policy rejected deal" });
         }
-        const idemKey =
-          typeof req.headers["idempotency-key"] === "string"
-            ? req.headers["idempotency-key"]
-            : undefined;
-        const result = deps.dealService.createDeal(resolvedDeal, caller, idemKey, "POST", "/api/deals");
+        const result = await deps.dealService.createDeal(resolvedDeal, caller, idemKey, "POST", "/api/deals");
         return reply.code(result.statusCode).send(result.body);
       } catch (err) {
-        if (err instanceof HttpError) return reply.code(err.statusCode).send({ error: err.message });
+        const sent = sendClientError(reply, err);
+        if (sent) return sent;
         throw err;
       }
     }
@@ -267,46 +345,52 @@ export function registerDealRoutes(app: FastifyInstance, deps: RouteDeps) {
       actorMapping: Record<string, Pain001ActorMapping>;
       expiresAt: number;
       requireVerifiedKyc?: boolean;
+      dealSalt?: string;
     };
   }>("/api/deals/from-pain001", { schema: pain001Schema }, async (req, reply) => {
-    const caller = authenticateAndRateLimit(req, reply, deps, ["ORG_ADMIN", "OPERATOR", "ERP_SERVICE"]);
+    const caller = await authenticateAndRateLimit(req, reply, deps, ["ORG_ADMIN", "OPERATOR", "ERP_SERVICE"]);
     if (!caller) return;
     try {
       const parsed = parsePain001ToDeal(req.body.xml, req.body.actorMapping, req.body.expiresAt);
       if (req.body.requireVerifiedKyc !== undefined) {
         parsed.requireVerifiedKyc = req.body.requireVerifiedKyc;
       }
+      if (req.body.dealSalt !== undefined) {
+        parsed.dealSalt = req.body.dealSalt;
+      }
+      // Same checks as the JSON path: leg resolution and address rules, then caps and duplicates, all before compliance.
+      const resolvedDeal = await deps.qieIdService.resolveDealLegs(parsed);
+      const idemKey = idempotencyKeyOf(req);
+      const replay = await deps.dealService.precheckCreate(resolvedDeal, caller, idemKey, "POST", "/api/deals/from-pain001");
+      if (replay) return reply.code(replay.statusCode).send(replay.body);
       const verdict = await deps.complianceService.evaluateDealCompliance(
-        parsed,
+        resolvedDeal,
         caller.actorAddress,
         deps.qiePassAdapter
       );
       if (!verdict.passed) {
         return reply.code(403).send({ error: verdict.reason ?? "Compliance policy rejected deal" });
       }
-      const idemKey =
-        typeof req.headers["idempotency-key"] === "string"
-          ? req.headers["idempotency-key"]
-          : undefined;
-      const result = deps.dealService.createDeal(parsed, caller, idemKey, "POST", "/api/deals/from-pain001");
+      const result = await deps.dealService.createDeal(resolvedDeal, caller, idemKey, "POST", "/api/deals/from-pain001");
       if (result.statusCode === 201) {
-        deps.complianceService.recordAuditEvent(parsed.dealId, caller.actorAddress, "DEAL_CREATED_PAIN001", {
+        await deps.complianceService.recordAuditEvent(resolvedDeal.dealId, caller.actorAddress, "DEAL_CREATED_PAIN001", {
           travelRuleTriggered: verdict.travelRuleTriggered,
         });
       }
       return reply.code(result.statusCode).send(result.body);
     } catch (err) {
-      if (err instanceof HttpError) return reply.code(err.statusCode).send({ error: err.message });
-      return reply.code(400).send({ error: (err as Error).message });
+      const sent = sendClientError(reply, err);
+      if (sent) return sent;
+      throw err;
     }
   });
 
   // Scoped Views & Receipts
   app.get<{ Params: { id: string } }>("/api/deals/:id/view", async (req, reply) => {
-    const caller = authenticateAndRateLimit(req, reply, deps);
+    const caller = await authenticateAndRateLimit(req, reply, deps);
     if (!caller) return;
     try {
-      const view = deps.dealService.getScopedView(req.params.id, caller);
+      const view = await deps.dealService.getScopedView(req.params.id, caller);
       return reply.code(200).send(view);
     } catch (err) {
       if (err instanceof HttpError) return reply.code(err.statusCode).send({ error: err.message });
@@ -318,7 +402,7 @@ export function registerDealRoutes(app: FastifyInstance, deps: RouteDeps) {
     Params: { id: string };
     Querystring: { legIndex?: string; format?: string };
   }>("/api/deals/:id/receipt", async (req, reply) => {
-    const caller = authenticateAndRateLimit(req, reply, deps);
+    const caller = await authenticateAndRateLimit(req, reply, deps);
     if (!caller) return;
     try {
       const rawLeg = req.query.legIndex;
@@ -329,7 +413,7 @@ export function registerDealRoutes(app: FastifyInstance, deps: RouteDeps) {
       if (legIndex < 0 || legIndex > 254) {
         return reply.code(400).send({ error: "legIndex must be between 0 and 254" });
       }
-      const receipt = deps.receiptService.generateScopedReceipt(req.params.id, legIndex, caller);
+      const receipt = await deps.receiptService.generateScopedReceipt(req.params.id, legIndex, caller);
       if (req.query.format === "xml") {
         return reply.code(200).header("content-type", "application/xml; charset=utf-8").send(receipt.xml);
       }
@@ -352,32 +436,37 @@ export function registerDealRoutes(app: FastifyInstance, deps: RouteDeps) {
       signature: string;
     };
   }>("/api/deals/:id/relay-claim", { schema: relayClaimSchema }, async (req, reply) => {
-    const caller = authenticateAndRateLimit(req, reply, deps, ["ORG_ADMIN", "OPERATOR"]);
+    const caller = await authenticateAndRateLimit(req, reply, deps, ["ORG_ADMIN", "OPERATOR"]);
     if (!caller) return;
-    if (!deps.relayerAdapter) {
+    const relayer = deps.relayerAdapter;
+    if (!relayer) {
       return reply.code(503).send({ error: "Relayer adapter not configured" });
     }
     try {
-      const view = deps.dealService.getScopedView(req.params.id, caller);
+      const view = await deps.dealService.getScopedView(req.params.id, caller);
       const targetLeg = view.legs.find((l) => l.legIndex === req.body.legIndex);
       if (!targetLeg || (targetLeg.role !== "ACTOR" && targetLeg.role !== "ORIGINATOR")) {
         return reply.code(403).send({ error: "Caller is not authorized to relay claims for this leg" });
       }
-      const deal = deps.dealService.getDealRecord(req.params.id);
-      const res = await deps.relayerAdapter.relayClaimToStealth({
-        dealIdBytes32: deal.dealIdBytes32,
-        legIndex: req.body.legIndex,
-        stealthAddress: req.body.stealthAddress,
-        amountBaseUnits: req.body.amountBaseUnits,
-        salt: req.body.salt,
-        actorAddress: caller.actorAddress,
-        deadline: req.body.deadline,
-        signature: req.body.signature,
-      });
+      const deal = await deps.dealService.getDealRecord(req.params.id);
+      const res = await callRelayer(req, reply, () =>
+        relayer.relayClaimToStealth({
+          dealIdBytes32: deal.dealIdBytes32,
+          legIndex: req.body.legIndex,
+          stealthAddress: req.body.stealthAddress,
+          amountBaseUnits: req.body.amountBaseUnits,
+          salt: req.body.salt,
+          actorAddress: caller.actorAddress,
+          deadline: req.body.deadline,
+          signature: req.body.signature,
+        })
+      );
+      if (res === undefined) return reply;
       return reply.code(200).send(res);
     } catch (err) {
-      if (err instanceof HttpError) return reply.code(err.statusCode).send({ error: err.message });
-      return reply.code(400).send({ error: (err as Error).message });
+      const sent = sendClientError(reply, err);
+      if (sent) return sent;
+      throw err;
     }
   });
 
@@ -392,31 +481,39 @@ export function registerDealRoutes(app: FastifyInstance, deps: RouteDeps) {
       proof: string;
     };
   }>("/api/deals/:id/joinsplit", { schema: relayJoinSplitSchema }, async (req, reply) => {
-    const caller = authenticateAndRateLimit(req, reply, deps, ["ORG_ADMIN", "OPERATOR"]);
+    const caller = await authenticateAndRateLimit(req, reply, deps, ["ORG_ADMIN", "OPERATOR"]);
     if (!caller) return;
-    if (!deps.relayerAdapter) {
+    const relayer = deps.relayerAdapter;
+    if (!relayer) {
       return reply.code(503).send({ error: "Relayer adapter not configured" });
     }
     try {
-      const view = deps.dealService.getScopedView(req.params.id, caller);
+      const view = await deps.dealService.getScopedView(req.params.id, caller);
       const targetLeg = view.legs.find((l) => l.legIndex === req.body.legIndex);
       if (!targetLeg || (targetLeg.role !== "ACTOR" && targetLeg.role !== "ORIGINATOR")) {
         return reply.code(403).send({ error: "Caller is not authorized to relay JoinSplit for this leg" });
       }
-      const deal = deps.dealService.getDealRecord(req.params.id);
-      const res = await deps.relayerAdapter.relayJoinSplit({
-        dealIdBytes32: deal.dealIdBytes32,
-        legIndex: req.body.legIndex,
-        inCommitment: req.body.inCommitment,
-        inNullifier: req.body.inNullifier,
-        outCommitments: req.body.outCommitments,
-        encryptedNotes: req.body.encryptedNotes,
-        proof: req.body.proof,
-      });
+      if (!JOINSPLIT_RELAY_ENABLED) {
+        return reply.code(409).send({ error: JOINSPLIT_RELAY_DISABLED_MESSAGE });
+      }
+      const deal = await deps.dealService.getDealRecord(req.params.id);
+      const res = await callRelayer(req, reply, () =>
+        relayer.relayJoinSplit({
+          dealIdBytes32: deal.dealIdBytes32,
+          legIndex: req.body.legIndex,
+          inCommitment: req.body.inCommitment,
+          inNullifier: req.body.inNullifier,
+          outCommitments: req.body.outCommitments,
+          encryptedNotes: req.body.encryptedNotes,
+          proof: req.body.proof,
+        })
+      );
+      if (res === undefined) return reply;
       return reply.code(200).send(res);
     } catch (err) {
-      if (err instanceof HttpError) return reply.code(err.statusCode).send({ error: err.message });
-      return reply.code(400).send({ error: (err as Error).message });
+      const sent = sendClientError(reply, err);
+      if (sent) return sent;
+      throw err;
     }
   });
 
@@ -424,13 +521,13 @@ export function registerDealRoutes(app: FastifyInstance, deps: RouteDeps) {
   app.post<{
     Body: { qieId: string; legalName: string; jurisdiction: string; spendingPubKey: string };
   }>("/api/orgs/establish", { schema: establishBusinessSchema }, async (req, reply) => {
-    const caller = authenticateAndRateLimit(req, reply, deps, ["ORG_ADMIN"]);
+    const caller = await authenticateAndRateLimit(req, reply, deps, ["ORG_ADMIN"]);
     if (!caller) return;
     try {
       const kycVerified = deps.qiePassAdapter
         ? await deps.qiePassAdapter.isVerified(caller.actorAddress)
         : false;
-      const profile = deps.qieIdService.establishBusiness({
+      const profile = await deps.qieIdService.establishBusiness({
         qieId: req.body.qieId,
         actorAddress: caller.actorAddress,
         legalName: req.body.legalName,
@@ -438,7 +535,7 @@ export function registerDealRoutes(app: FastifyInstance, deps: RouteDeps) {
         spendingPubKey: req.body.spendingPubKey,
         kycVerified,
       });
-      deps.complianceService.recordAuditEvent(`org:${profile.qieId}`, caller.actorAddress, "BUSINESS_ESTABLISHED", {
+      await deps.complianceService.recordAuditEvent(`org:${profile.qieId}`, caller.actorAddress, "BUSINESS_ESTABLISHED", {
         legalName: profile.legalName,
         jurisdiction: profile.jurisdiction,
       });
@@ -450,50 +547,77 @@ export function registerDealRoutes(app: FastifyInstance, deps: RouteDeps) {
   });
 
   app.get<{ Params: { qieId: string } }>("/api/qie-id/:qieId", async (req, reply) => {
-    const caller = authenticateAndRateLimit(req, reply, deps);
+    const caller = await authenticateAndRateLimit(req, reply, deps);
     if (!caller) return;
-    const profile = deps.qieIdService.resolveQieId(req.params.qieId);
+    const profile = await deps.qieIdService.resolveQieId(req.params.qieId);
     if (!profile) return reply.code(404).send({ error: "QIE ID not established" });
     return reply.code(200).send(profile);
+  });
+
+  // Operator verification. Only verified QIE IDs may receive payouts (deal legs that name them).
+  app.post<{ Params: { qieId: string } }>("/api/qie-id/:qieId/verify", async (req, reply) => {
+    const caller = await authenticateAndRateLimit(req, reply, deps, ["ORG_ADMIN"]);
+    if (!caller) return;
+    const verifiers = (deps.verifierAddresses ?? []).map((address) => address.toLowerCase());
+    if (!verifiers.includes(caller.actorAddress.toLowerCase())) {
+      return reply.code(403).send({ error: "Not authorized to verify QIE IDs" });
+    }
+    try {
+      const profile = await deps.qieIdService.verifyBusiness(req.params.qieId, caller.actorAddress);
+      await deps.complianceService.recordAuditEvent(`org:${profile.qieId}`, caller.actorAddress, "BUSINESS_VERIFIED", {
+        verifier: caller.actorAddress,
+      });
+      return reply.code(200).send(profile);
+    } catch (err) {
+      if (err instanceof HttpError) return reply.code(err.statusCode).send({ error: err.message });
+      throw err;
+    }
   });
 
   // Webhooks
   app.post<{ Body: { url: string; events: WebhookEventType[] } }>(
     "/api/webhooks",
+    { schema: webhookSchema },
     async (req, reply) => {
-      const caller = authenticateAndRateLimit(req, reply, deps, ["ORG_ADMIN", "ERP_SERVICE"]);
+      const caller = await authenticateAndRateLimit(req, reply, deps, ["ORG_ADMIN", "ERP_SERVICE"]);
       if (!caller) return;
       try {
-        const sub = deps.webhookService.registerWebhook(caller.actorAddress, req.body.url, req.body.events);
+        const sub = await deps.webhookService.registerWebhook(caller.actorAddress, req.body.url, req.body.events);
         return reply.code(201).send(sub);
       } catch (err) {
-        return reply.code(400).send({ error: (err as Error).message });
+        if (err instanceof WebhookConfigError) {
+          return reply.code(503).send({ error: "Webhook registration is temporarily unavailable" });
+        }
+        if (err instanceof WebhookTargetError) return reply.code(400).send({ error: err.message });
+        const sent = sendClientError(reply, err);
+        if (sent) return sent;
+        throw err;
       }
     }
   );
 
   app.get("/api/webhooks", async (req, reply) => {
-    const caller = authenticateAndRateLimit(req, reply, deps, ["ORG_ADMIN", "ERP_SERVICE", "AUDITOR"]);
+    const caller = await authenticateAndRateLimit(req, reply, deps, ["ORG_ADMIN", "ERP_SERVICE", "AUDITOR"]);
     if (!caller) return;
-    return reply.code(200).send({ webhooks: deps.webhookService.listWebhooks(caller.actorAddress) });
+    return reply.code(200).send({ webhooks: await deps.webhookService.listWebhooks(caller.actorAddress) });
   });
 
   app.delete<{ Params: { webhookId: string } }>("/api/webhooks/:webhookId", async (req, reply) => {
-    const caller = authenticateAndRateLimit(req, reply, deps, ["ORG_ADMIN", "ERP_SERVICE"]);
+    const caller = await authenticateAndRateLimit(req, reply, deps, ["ORG_ADMIN", "ERP_SERVICE"]);
     if (!caller) return;
-    const ok = deps.webhookService.revokeWebhook(req.params.webhookId, caller.actorAddress);
+    const ok = await deps.webhookService.revokeWebhook(req.params.webhookId, caller.actorAddress);
     if (!ok) return reply.code(404).send({ error: "Webhook not found or not owned by caller" });
     return reply.code(200).send({ revoked: true, webhookId: req.params.webhookId });
   });
 
   // RESTful Deal Resource & Lifecycle
   app.get<{ Params: { id: string } }>("/api/deals/:id", async (req, reply) => {
-    const caller = authenticateAndRateLimit(req, reply, deps);
+    const caller = await authenticateAndRateLimit(req, reply, deps);
     if (!caller) return;
     try {
       // Enforce scoped access before returning deal metadata
-      deps.dealService.getScopedView(req.params.id, caller);
-      const deal = deps.dealService.getDealRecord(req.params.id);
+      await deps.dealService.getScopedView(req.params.id, caller);
+      const deal = await deps.dealService.getDealRecord(req.params.id);
       const isOrig = deal.originatorAddress.toLowerCase() === caller.actorAddress.toLowerCase();
       return reply.code(200).send({
         ...deal,
@@ -506,36 +630,46 @@ export function registerDealRoutes(app: FastifyInstance, deps: RouteDeps) {
   });
 
   app.post<{ Params: { id: string } }>("/api/deals/:id/cancel", async (req, reply) => {
-    const caller = authenticateAndRateLimit(req, reply, deps, ["ORG_ADMIN", "OPERATOR"]);
+    const caller = await authenticateAndRateLimit(req, reply, deps, ["ORG_ADMIN", "OPERATOR"]);
     if (!caller) return;
     try {
-      const deal = deps.dealService.getDealRecord(req.params.id);
+      // Non-participants get the same 404 as a missing deal.
+      await deps.dealService.getScopedView(req.params.id, caller);
+      const deal = await deps.dealService.getDealRecord(req.params.id);
       if (deal.originatorAddress.toLowerCase() !== caller.actorAddress.toLowerCase()) {
         return reply.code(403).send({ error: "Only deal originator may cancel a DRAFT deal" });
       }
       if (deal.status !== "DRAFT") {
         return reply.code(409).send({ error: `Cannot cancel deal in status ${deal.status}` });
       }
-      deps.db.prepare("UPDATE deals SET status = 'CANCELLED' WHERE deal_id = ?").run(deal.dealId);
-      deps.complianceService.recordAuditEvent(deal.dealId, caller.actorAddress, "DEAL_CANCELLED", {});
+      // Conditional write: a deal funded after the read above is not cancelled.
+      const res = await deps.db.run("UPDATE deals SET status = 'CANCELLED' WHERE deal_id = ? AND status = 'DRAFT'", [
+        deal.dealId,
+      ]);
+      if (res.changes === 0) {
+        const current = await deps.dealService.getDealRecord(req.params.id);
+        return reply.code(409).send({ error: `Cannot cancel deal in status ${current.status}` });
+      }
+      await deps.complianceService.recordAuditEvent(deal.dealId, caller.actorAddress, "DEAL_CANCELLED", {});
       return reply.code(200).send({ dealId: deal.dealId, status: "CANCELLED" });
     } catch (err) {
-      if (err instanceof HttpError) return reply.code(err.statusCode).send({ error: err.message });
+      const sent = sendClientError(reply, err);
+      if (sent) return sent;
       throw err;
     }
   });
 
   // Compliance Audit Trail & Dossier
   app.get<{ Params: { id: string } }>("/api/compliance/deals/:id/audit-trail", async (req, reply) => {
-    const caller = authenticateAndRateLimit(req, reply, deps);
+    const caller = await authenticateAndRateLimit(req, reply, deps);
     if (!caller) return;
     try {
-      deps.dealService.getScopedView(req.params.id, caller);
-      const deal = deps.dealService.getDealRecord(req.params.id);
+      await deps.dealService.getScopedView(req.params.id, caller);
+      const deal = await deps.dealService.getDealRecord(req.params.id);
       const isOrig = deal.originatorAddress.toLowerCase() === caller.actorAddress.toLowerCase();
       return reply.code(200).send({
         dealId: req.params.id,
-        events: deps.complianceService.getAuditTrail(req.params.id, isOrig),
+        events: await deps.complianceService.getAuditTrail(req.params.id, isOrig),
       });
     } catch (err) {
       if (err instanceof HttpError) return reply.code(err.statusCode).send({ error: err.message });
@@ -544,10 +678,10 @@ export function registerDealRoutes(app: FastifyInstance, deps: RouteDeps) {
   });
 
   app.get<{ Params: { id: string } }>("/api/compliance/deals/:id/report", async (req, reply) => {
-    const caller = authenticateAndRateLimit(req, reply, deps);
+    const caller = await authenticateAndRateLimit(req, reply, deps);
     if (!caller) return;
     try {
-      const report = deps.complianceService.generateComplianceReport(
+      const report = await deps.complianceService.generateComplianceReport(
         req.params.id,
         caller,
         deps.dealService
@@ -567,19 +701,13 @@ export function registerDealRoutes(app: FastifyInstance, deps: RouteDeps) {
       if (!deps.x402Config) {
         return reply.code(503).send({ error: "x402 payment gateway not configured" });
       }
-      const ipRl = deps.rateLimiter.consume(`ip:${req.ip}`);
+      const ipRl = await deps.rateLimiter.consume(`ip:${req.ip}`);
       if (!ipRl.allowed) {
         return reply.code(429).header("Retry-After", String(ipRl.retryAfterSec)).send({
           error: "Rate limit exceeded",
         });
       }
-      let resolvedDeal: CreateDealInput;
-      try {
-        resolvedDeal = deps.qieIdService.resolveDealLegs(req.body);
-      } catch (err) {
-        if (err instanceof HttpError) return reply.code(err.statusCode).send({ error: err.message });
-        throw err;
-      }
+      // The payment comes first, so the 402 challenge does not depend on QIE ID state.
       const payment = await requireX402Payment(
         req,
         reply,
@@ -588,12 +716,28 @@ export function registerDealRoutes(app: FastifyInstance, deps: RouteDeps) {
         "Create a Charta multiparty confidential deal sheet"
       );
       if (!payment) return;
+      let resolvedDeal: CreateDealInput;
+      try {
+        resolvedDeal = await deps.qieIdService.resolveDealLegs(req.body);
+      } catch (err) {
+        // A leg failure releases the payment for reuse. The payer gets one generic message with no QIE ID detail.
+        await settleX402Payment(deps.db, payment.paymentRef, payment.reservationId, "RELEASED");
+        if (err instanceof HttpError) return reply.code(400).send({ error: "Invalid deal legs" });
+        throw err;
+      }
 
       const agentIdentity: ApiKeyIdentity = {
         actorAddress: payment.payer,
         qieId: `${payment.payer.slice(0, 10).toLowerCase()}.qie`,
       };
+      // The payment stays RESERVED until the deal is created. Any other outcome releases it for reuse.
+      let consumed = false;
       try {
+        const idemKey = idempotencyKeyOf(req);
+        const replay = await deps.dealService.precheckCreate(resolvedDeal, agentIdentity, idemKey, "POST", "/api/x402/deals");
+        if (replay) {
+          return reply.code(replay.statusCode).send({ ...replay.body, x402PaymentRef: payment.paymentRef });
+        }
         const verdict = await deps.complianceService.evaluateDealCompliance(
           resolvedDeal,
           agentIdentity.actorAddress,
@@ -602,26 +746,35 @@ export function registerDealRoutes(app: FastifyInstance, deps: RouteDeps) {
         if (!verdict.passed) {
           return reply.code(403).send({ error: verdict.reason ?? "Compliance policy rejected deal" });
         }
-        const idemKey =
-          typeof req.headers["idempotency-key"] === "string"
-            ? req.headers["idempotency-key"]
-            : undefined;
-        const result = deps.dealService.createDeal(
-          resolvedDeal,
-          agentIdentity,
-          idemKey,
-          "POST",
-          "/api/x402/deals"
-        );
-        if (result.statusCode === 201) {
-          deps.complianceService.recordAuditEvent(req.body.dealId, agentIdentity.actorAddress, "DEAL_CREATED_X402", {
-            paymentRef: payment.paymentRef,
-          });
+        // The payment is consumed in the same transaction as the deal. If the lease was lost, the deal rolls back.
+        const result = await deps.dealService.createDeal(resolvedDeal, agentIdentity, idemKey, "POST", "/api/x402/deals", {
+          beforeCommit: async (tx) => {
+            const claimed = await tx.run(
+              "UPDATE x402_payment_reservations SET status = 'CONSUMED' WHERE payment_ref = ? AND reservation_id = ? AND status = 'RESERVED'",
+              [payment.paymentRef, payment.reservationId]
+            );
+            if (claimed.changes === 0) {
+              throw new HttpError(409, "x402 reservation expired before the deal was confirmed");
+            }
+          },
+        });
+        if (result.statusCode !== 201) {
+          return reply.code(result.statusCode).send({ ...result.body, x402PaymentRef: payment.paymentRef });
         }
-        return reply.code(result.statusCode).send({ ...result.body, x402PaymentRef: payment.paymentRef });
+        consumed = true;
+        await deps.complianceService.recordAuditEvent(resolvedDeal.dealId, agentIdentity.actorAddress, "DEAL_CREATED_X402", {
+          paymentRef: payment.paymentRef,
+        });
+        return reply.code(201).send({ ...result.body, x402PaymentRef: payment.paymentRef });
       } catch (err) {
-        if (err instanceof HttpError) return reply.code(err.statusCode).send({ error: err.message });
+        if (err instanceof HttpError) {
+          return reply.code(err.statusCode).send({ error: err.message, x402PaymentRef: payment.paymentRef });
+        }
         throw err;
+      } finally {
+        if (!consumed) {
+          await settleX402Payment(deps.db, payment.paymentRef, payment.reservationId, "RELEASED");
+        }
       }
     }
   );
@@ -636,7 +789,7 @@ export function registerDealRoutes(app: FastifyInstance, deps: RouteDeps) {
       acceptHighImpact?: string;
     };
   }>("/api/qiedex/quote", async (req, reply) => {
-    const caller = authenticateAndRateLimit(req, reply, deps);
+    const caller = await authenticateAndRateLimit(req, reply, deps);
     if (!caller) return;
 
     const { tokenIn, tokenOut, amountIn, slippageBps, acceptHighImpact } = req.query;
@@ -654,7 +807,9 @@ export function registerDealRoutes(app: FastifyInstance, deps: RouteDeps) {
       });
       return reply.code(200).send(quote);
     } catch (err) {
-      return reply.code(400).send({ error: (err as Error).message });
+      // Client errors from the adapter keep their status. Anything else is rethrown for the generic 500.
+      if (err instanceof HttpError) return reply.code(err.statusCode).send({ error: err.message });
+      throw err;
     }
   });
 }

@@ -1,4 +1,4 @@
-import type { SqliteDb } from "../db/sqlite.js";
+import type { DbClient } from "../db/client.js";
 import { AbiCoder, keccak256, toUtf8Bytes } from "ethers";
 import type {
   ApiKeyIdentity,
@@ -10,8 +10,17 @@ import type {
 } from "../domain/types.js";
 import { deriveStealthEnvelope } from "../crypto/stealth.js";
 import { buildDealMerkleTree } from "../crypto/merkle.js";
+import { readTransferApprovals } from "../domain/transferApprovals.js";
+import { computeDealId, isDealSalt, randomDealSalt } from "../crypto/dealId.js";
 
 const abiCoder = AbiCoder.defaultAbiCoder();
+
+/** Per-leg caps. The vault accepts more, but the API keeps leg state and responses bounded. */
+export const MAX_APPROVERS_PER_LEG = 16;
+export const MAX_OBSERVERS_PER_LEG = 64;
+/** Decimal integer in base units, no leading zeros. */
+export const AMOUNT_BASE_UNITS_PATTERN = /^(0|[1-9][0-9]{0,14})$/;
+const EVM_ADDRESS_PATTERN = /^0x[a-fA-F0-9]{40}$/;
 
 function canonicalizeJson(value: unknown): string {
   if (Array.isArray(value)) {
@@ -36,125 +45,281 @@ export class HttpError extends Error {
   }
 }
 
-export class DealService {
-  constructor(private readonly db: SqliteDb) {}
+/**
+ * Checks a deal before any write or compliance screening. Throws HttpError(400) with a fixed message.
+ * Runs for every creation path (JSON, pain.001, x402), so the rules cannot be bypassed by a route.
+ */
+export function validateDealInput(input: CreateDealInput): void {
+  if (/^org:/i.test(input.dealId)) {
+    throw new HttpError(400, "dealId prefix org: is reserved for organization records");
+  }
+  const legIndices = new Set<number>();
+  for (const leg of input.legs) {
+    if (legIndices.has(leg.legIndex)) throw new HttpError(400, "Duplicate legIndex in deal legs");
+    legIndices.add(leg.legIndex);
 
-  createDeal(
+    if (!AMOUNT_BASE_UNITS_PATTERN.test(leg.amountBaseUnits)) {
+      throw new HttpError(400, `Leg ${leg.legIndex} amount must be a decimal integer in base units without leading zeros`);
+    }
+    if (BigInt(leg.amountBaseUnits) <= 0n) {
+      throw new HttpError(400, "Leg amount must be positive 6-decimal base units");
+    }
+    if (!EVM_ADDRESS_PATTERN.test(leg.actorAddress ?? "")) {
+      throw new HttpError(400, `Leg ${leg.legIndex} actorAddress must be a 0x-prefixed 20-byte address`);
+    }
+    const approvers = leg.approverAddresses ?? [];
+    const observers = leg.observerAddresses ?? [];
+    if (approvers.length > MAX_APPROVERS_PER_LEG) {
+      throw new HttpError(400, `Leg ${leg.legIndex} allows at most ${MAX_APPROVERS_PER_LEG} approvers`);
+    }
+    if (observers.length > MAX_OBSERVERS_PER_LEG) {
+      throw new HttpError(400, `Leg ${leg.legIndex} allows at most ${MAX_OBSERVERS_PER_LEG} observers`);
+    }
+    if (!Number.isInteger(leg.approvalThreshold) || leg.approvalThreshold < 1 || leg.approvalThreshold > approvers.length) {
+      throw new HttpError(400, `Leg ${leg.legIndex} approvalThreshold must be between 1 and the number of approvers`);
+    }
+    for (const addr of [...approvers, ...observers]) {
+      if (!EVM_ADDRESS_PATTERN.test(addr)) {
+        throw new HttpError(400, `Leg ${leg.legIndex} approver and observer addresses must be 0x-prefixed 20-byte addresses`);
+      }
+    }
+  }
+}
+
+interface DealRow {
+  deal_id: string;
+  deal_id_bytes32: string;
+  originator_address: string;
+  originator_qie_id: string;
+  deal_root: string;
+  total_amount_base_units: string;
+  expires_at: number;
+  status: DealRecord["status"];
+  created_at: string;
+  deal_salt: string | null;
+}
+
+const DEAL_COLUMNS = `deal_id, deal_id_bytes32, originator_address, originator_qie_id, deal_root,
+  total_amount_base_units, expires_at, status, created_at, deal_salt`;
+
+/** SQLite and Postgres both report a unique-key violation with one of these messages. */
+function isUniqueViolation(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : String(err);
+  const code = (err as { code?: string } | null)?.code;
+  return code === "23505" || /UNIQUE constraint failed|duplicate key value/i.test(message);
+}
+
+export interface CreateDealOptions {
+  /**
+   * Runs inside the creation transaction after the deal and its legs are written. Throwing rolls
+   * the whole creation back. The x402 route uses it to consume the payment atomically with the deal.
+   */
+  beforeCommit?: (tx: DbClient) => Promise<void>;
+}
+
+export interface DealCreateResult {
+  statusCode: number;
+  body: Record<string, unknown>;
+}
+
+export class DealService {
+  constructor(private readonly db: DbClient) {}
+
+  /**
+   * Read-only checks that run before compliance screening and before any audit write: input rules,
+   * an idempotent replay (returns the stored response), and duplicate dealIds (409). Returns null
+   * when the caller should continue. createDeal repeats the duplicate and idempotency checks inside
+   * its transaction, so concurrent requests still cannot both pass.
+   */
+  async precheckCreate(
     input: CreateDealInput,
     originator: ApiKeyIdentity,
     idempotencyKey?: string,
     method = "POST",
     path = "/api/deals"
-  ): { statusCode: number; body: Record<string, unknown> } {
+  ): Promise<DealCreateResult | null> {
+    validateDealInput(input);
+    if (input.dealSalt !== undefined && !isDealSalt(input.dealSalt)) {
+      throw new HttpError(400, "dealSalt must be a 0x-prefixed 32-byte hex string");
+    }
     const actorKey = originator.actorAddress.toLowerCase();
     const requestHash = keccak256(toUtf8Bytes(canonicalizeJson(input)));
-
-    if (idempotencyKey) {
-      const existing = this.db
-        .prepare(
-          `SELECT request_hash, response_json FROM idempotency_keys
-           WHERE actor_address = ? AND method = ? AND path = ? AND idempotency_key = ?`
-        )
-        .get(actorKey, method, path, idempotencyKey) as
-        | { request_hash: string; response_json: string }
-        | undefined;
-
-      if (existing) {
-        if (existing.request_hash !== requestHash) {
-          throw new HttpError(422, "Idempotency-Key reused with different payload");
-        }
-        return { statusCode: 200, body: JSON.parse(existing.response_json) as Record<string, unknown> };
+    // A concurrent identical request may commit between two reads here. Looking again on a duplicate
+    // turns that race into the stored replay (200) instead of a 409.
+    const replayIfStored = async (): Promise<DealCreateResult | null> => {
+      if (!idempotencyKey) return null;
+      const existing = await this.db.get<{ request_hash: string; response_json: string }>(
+        `SELECT request_hash, response_json FROM idempotency_keys
+         WHERE actor_address = ? AND method = ? AND path = ? AND idempotency_key = ?`,
+        [actorKey, method, path, idempotencyKey]
+      );
+      if (!existing) return null;
+      if (existing.request_hash !== requestHash) {
+        throw new HttpError(422, "Idempotency-Key reused with different payload");
       }
-    }
-
-    const legIndices = new Set(input.legs.map((l) => l.legIndex));
-    if (legIndices.size !== input.legs.length) {
-      throw new HttpError(400, "Duplicate legIndex in deal legs");
-    }
-
-    const dup = this.db
-      .prepare("SELECT deal_id FROM deals WHERE deal_id = ?")
-      .get(input.dealId) as { deal_id: string } | undefined;
-    if (dup) {
-      throw new HttpError(409, "Deal already exists");
-    }
-
-    const dealIdBytes32 = keccak256(toUtf8Bytes(input.dealId));
-    let totalAmount = 0n;
-
-    const preparedLegs = input.legs.map((leg) => {
-      const amt = BigInt(leg.amountBaseUnits);
-      if (amt <= 0n) throw new HttpError(400, "Leg amount must be positive 6-decimal base units");
-      totalAmount += amt;
-
-      const stealthEnvelope = deriveStealthEnvelope(
-        dealIdBytes32,
-        leg.legIndex,
-        leg.actorSpendingPubKey,
-        leg.amountBaseUnits
-      );
-      const merkleLeaf = keccak256(
-        abiCoder.encode(
-          ["bytes32", "uint8", "bytes32", "uint256"],
-          [dealIdBytes32, leg.legIndex, stealthEnvelope.commitment, amt]
-        )
-      );
-
-      return { ...leg, dealId: input.dealId, stealthEnvelope, merkleLeaf };
-    });
-
-    const { root: dealRoot, proofs } = buildDealMerkleTree(preparedLegs.map((l) => l.merkleLeaf));
-    const storedLegs: StoredDealLeg[] = preparedLegs.map((leg, i) => ({
-      ...leg,
-      merkleProof: proofs[i],
-      approvedBy: [],
-    }));
-
-    const createdAt = new Date().toISOString();
-    const responseBody = {
-      dealId: input.dealId,
-      dealIdBytes32,
-      dealRoot,
-      totalAmountBaseUnits: totalAmount.toString(),
-      expiresAt: input.expiresAt,
-      status: "DRAFT",
-      commitments: storedLegs.map((l) => l.stealthEnvelope.commitment),
-      legThresholds: storedLegs.map((l) => l.approvalThreshold),
+      return { statusCode: 200, body: JSON.parse(existing.response_json) as Record<string, unknown> };
     };
 
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
-      this.db
-        .prepare(
-          `INSERT INTO deals (deal_id, deal_id_bytes32, originator_address, originator_qie_id, deal_root, total_amount_base_units, expires_at, status, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-        )
-        .run(
-          input.dealId,
-          dealIdBytes32,
-          originator.actorAddress,
-          originator.qieId,
-          dealRoot,
-          totalAmount.toString(),
-          input.expiresAt,
-          "DRAFT",
-          createdAt
+    const first = await replayIfStored();
+    if (first) return first;
+    const dup = await this.db.get<{ deal_id: string }>("SELECT deal_id FROM deals WHERE deal_id = ?", [input.dealId]);
+    if (dup) {
+      const replay = await replayIfStored();
+      if (replay) return replay;
+      throw new HttpError(409, "Deal already exists");
+    }
+    if (input.dealSalt !== undefined) {
+      const dealIdBytes32 = computeDealId(originator.actorAddress, input.dealSalt.toLowerCase());
+      const dupBytes32 = await this.db.get<{ deal_id: string }>(
+        "SELECT deal_id FROM deals WHERE deal_id_bytes32 = ?",
+        [dealIdBytes32]
+      );
+      if (dupBytes32) {
+        const replay = await replayIfStored();
+        if (replay) return replay;
+        throw new HttpError(409, "Deal already exists for this creator and dealSalt");
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Creates a deal. The idempotency lookup, duplicate checks, and all writes run in one
+   * transaction, so concurrent requests with the same key or dealId cannot both pass the checks.
+   */
+  async createDeal(
+    input: CreateDealInput,
+    originator: ApiKeyIdentity,
+    idempotencyKey?: string,
+    method = "POST",
+    path = "/api/deals",
+    options: CreateDealOptions = {}
+  ): Promise<DealCreateResult> {
+    validateDealInput(input);
+    const actorKey = originator.actorAddress.toLowerCase();
+    const requestHash = keccak256(toUtf8Bytes(canonicalizeJson(input)));
+    const dealSaltInput = input.dealSalt ?? randomDealSalt();
+    if (!isDealSalt(dealSaltInput)) {
+      throw new HttpError(400, "dealSalt must be a 0x-prefixed 32-byte hex string");
+    }
+    const dealSalt = dealSaltInput.toLowerCase();
+
+    return this.db.transaction(async (tx) => {
+      // Serialize concurrent creates of the same dealId or idempotency key (Postgres READ COMMITTED).
+      await tx.lock(`deal:${input.dealId}`);
+      if (idempotencyKey) {
+        await tx.lock(`idem:${actorKey}:${method}:${path}:${idempotencyKey}`);
+        const existing = await tx.get<{ request_hash: string; response_json: string }>(
+          `SELECT request_hash, response_json FROM idempotency_keys
+           WHERE actor_address = ? AND method = ? AND path = ? AND idempotency_key = ?`,
+          [actorKey, method, path, idempotencyKey]
         );
 
-      const insertLeg = this.db.prepare(
-        `INSERT INTO deal_legs (deal_id, leg_index, payload_json) VALUES (?, ?, ?)`
+        if (existing) {
+          if (existing.request_hash !== requestHash) {
+            throw new HttpError(422, "Idempotency-Key reused with different payload");
+          }
+          return { statusCode: 200, body: JSON.parse(existing.response_json) as Record<string, unknown> };
+        }
+      }
+
+      const dup = await tx.get<{ deal_id: string }>("SELECT deal_id FROM deals WHERE deal_id = ?", [
+        input.dealId,
+      ]);
+      if (dup) {
+        throw new HttpError(409, "Deal already exists");
+      }
+
+      // dealIdBytes32 follows the on-chain rule: computeDealId(msg.sender, dealSalt).
+      const dealIdBytes32 = computeDealId(originator.actorAddress, dealSalt);
+      const dupBytes32 = await tx.get<{ deal_id: string }>(
+        "SELECT deal_id FROM deals WHERE deal_id_bytes32 = ?",
+        [dealIdBytes32]
       );
+      if (dupBytes32) {
+        throw new HttpError(409, "Deal already exists for this creator and dealSalt");
+      }
+      let totalAmount = 0n;
+
+      const preparedLegs = input.legs.map((leg) => {
+        const amt = BigInt(leg.amountBaseUnits);
+        totalAmount += amt;
+        // validateDealInput allows only canonical decimals, so the stored form equals the input.
+        const amountBaseUnits = amt.toString();
+
+        const stealthEnvelope = deriveStealthEnvelope(
+          dealIdBytes32,
+          leg.legIndex,
+          leg.actorSpendingPubKey,
+          amountBaseUnits
+        );
+        const merkleLeaf = keccak256(
+          abiCoder.encode(
+            ["bytes32", "uint8", "bytes32", "uint256"],
+            [dealIdBytes32, leg.legIndex, stealthEnvelope.commitment, amt]
+          )
+        );
+
+        return { ...leg, amountBaseUnits, dealId: input.dealId, stealthEnvelope, merkleLeaf };
+      });
+
+      const { root: dealRoot, proofs } = buildDealMerkleTree(preparedLegs.map((l) => l.merkleLeaf));
+      const storedLegs: StoredDealLeg[] = preparedLegs.map((leg, i) => ({
+        ...leg,
+        merkleProof: proofs[i],
+        transferApprovals: [],
+        declaredThreshold: leg.approvalThreshold,
+      }));
+
+      const createdAt = new Date().toISOString();
+      const responseBody = {
+        dealId: input.dealId,
+        dealSalt,
+        dealIdBytes32,
+        dealRoot,
+        totalAmountBaseUnits: totalAmount.toString(),
+        expiresAt: input.expiresAt,
+        status: "DRAFT",
+        commitments: storedLegs.map((l) => l.stealthEnvelope.commitment),
+        legThresholds: storedLegs.map((l) => l.approvalThreshold),
+      };
+
+      try {
+        await tx.run(
+          `INSERT INTO deals (deal_id, deal_id_bytes32, originator_address, originator_qie_id, deal_root, total_amount_base_units, expires_at, status, created_at, deal_salt)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            input.dealId,
+            dealIdBytes32,
+            originator.actorAddress,
+            originator.qieId,
+            dealRoot,
+            totalAmount.toString(),
+            input.expiresAt,
+            "DRAFT",
+            createdAt,
+            dealSalt,
+          ]
+        );
+      } catch (err) {
+        // Concurrent creates that pass the checks above still lose to the unique indexes.
+        if (isUniqueViolation(err)) throw new HttpError(409, "Deal already exists");
+        throw err;
+      }
+
       for (const leg of storedLegs) {
-        insertLeg.run(input.dealId, leg.legIndex, JSON.stringify(leg));
+        await tx.run(`INSERT INTO deal_legs (deal_id, leg_index, payload_json) VALUES (?, ?, ?)`, [
+          input.dealId,
+          leg.legIndex,
+          JSON.stringify(leg),
+        ]);
       }
 
       if (idempotencyKey) {
-        this.db
-          .prepare(
-            `INSERT INTO idempotency_keys (actor_address, method, path, idempotency_key, request_hash, status_code, response_json, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-          )
-          .run(
+        await tx.run(
+          `INSERT INTO idempotency_keys (actor_address, method, path, idempotency_key, request_hash, status_code, response_json, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
             actorKey,
             method,
             path,
@@ -162,41 +327,27 @@ export class DealService {
             requestHash,
             201,
             JSON.stringify(responseBody),
-            createdAt
-          );
+            createdAt,
+          ]
+        );
       }
 
-      this.db
-        .prepare(
-          `INSERT INTO audit_events (deal_id, actor_address, action, detail_json, created_at)
-           VALUES (?, ?, ?, ?, ?)`
-        )
-        .run(input.dealId, originator.actorAddress, "DEAL_CREATED", JSON.stringify({ dealRoot }), createdAt);
-      this.db.exec("COMMIT");
-    } catch (err) {
-      this.db.exec("ROLLBACK");
-      throw err;
-    }
+      await tx.run(
+        `INSERT INTO audit_events (deal_id, actor_address, action, detail_json, created_at)
+         VALUES (?, ?, ?, ?, ?)`,
+        [input.dealId, originator.actorAddress, "DEAL_CREATED", JSON.stringify({ dealRoot }), createdAt]
+      );
 
-    return { statusCode: 201, body: responseBody };
+      if (options.beforeCommit) {
+        await options.beforeCommit(tx);
+      }
+
+      return { statusCode: 201, body: responseBody };
+    });
   }
 
-  getDealRecord(dealId: string): DealRecord {
-    const row = this.db
-      .prepare(`SELECT * FROM deals WHERE deal_id = ?`)
-      .get(dealId) as
-      | {
-          deal_id: string;
-          deal_id_bytes32: string;
-          originator_address: string;
-          originator_qie_id: string;
-          deal_root: string;
-          total_amount_base_units: string;
-          expires_at: number;
-          status: DealRecord["status"];
-          created_at: string;
-        }
-      | undefined;
+  async getDealRecord(dealId: string): Promise<DealRecord> {
+    const row = await this.db.get<DealRow>(`SELECT ${DEAL_COLUMNS} FROM deals WHERE deal_id = ?`, [dealId]);
 
     if (!row) throw new HttpError(404, "Deal not found");
     return {
@@ -206,22 +357,28 @@ export class DealService {
       originatorQieId: row.originator_qie_id,
       dealRoot: row.deal_root,
       totalAmountBaseUnits: row.total_amount_base_units,
-      expiresAt: row.expires_at,
+      expiresAt: Number(row.expires_at),
       status: row.status,
       createdAt: row.created_at,
+      dealSalt: row.deal_salt ?? undefined,
     };
   }
 
-  getAllStoredLegs(dealId: string): StoredDealLeg[] {
-    const rows = this.db
-      .prepare(`SELECT payload_json FROM deal_legs WHERE deal_id = ? ORDER BY leg_index ASC`)
-      .all(dealId) as { payload_json: string }[];
+  async getAllStoredLegs(dealId: string): Promise<StoredDealLeg[]> {
+    const rows = await this.db.query<{ payload_json: string }>(
+      `SELECT payload_json FROM deal_legs WHERE deal_id = ? ORDER BY leg_index ASC`,
+      [dealId]
+    );
     return rows.map((r) => JSON.parse(r.payload_json) as StoredDealLeg);
   }
 
-  getScopedView(dealId: string, viewer: ApiKeyIdentity): ScopedDealView {
-    const deal = this.getDealRecord(dealId);
-    const legs = this.getAllStoredLegs(dealId);
+  /**
+   * Scoped view for the caller. A caller with no role in the deal gets the same 404 as a missing
+   * deal, so the response does not reveal whether the dealId exists.
+   */
+  async getScopedView(dealId: string, viewer: ApiKeyIdentity): Promise<ScopedDealView> {
+    const deal = await this.getDealRecord(dealId);
+    const legs = await this.getAllStoredLegs(dealId);
     const viewerLower = viewer.actorAddress.toLowerCase();
     const isOriginator = deal.originatorAddress.toLowerCase() === viewerLower;
 
@@ -265,7 +422,8 @@ export class DealService {
         actorQieId: isActor || isOriginator ? leg.actorQieId : undefined,
         amountBaseUnits: leg.amountBaseUnits,
         approvalThreshold: leg.approvalThreshold,
-        approvedBy: leg.approvedBy,
+        declaredThreshold: leg.declaredThreshold ?? leg.approvalThreshold,
+        transferApprovals: readTransferApprovals(leg),
         terms: projectedTerms,
         encryptedTermsBlob: leg.encryptedTermsBlob,
         stealthEnvelope: isActor ? leg.stealthEnvelope : undefined,
@@ -276,7 +434,7 @@ export class DealService {
     }
 
     if (scopedLegs.length === 0) {
-      throw new HttpError(403, "Forbidden: no scoped subtransaction view for caller");
+      throw new HttpError(404, "Deal not found");
     }
 
     return {
@@ -291,33 +449,31 @@ export class DealService {
     };
   }
 
-  listDealsForActor(
+  async listDealsForActor(
     viewer: ApiKeyIdentity,
     statusFilter?: string,
     limit: number = 20,
     offset: number = 0
-  ): { deals: DealRecord[]; total: number } {
+  ): Promise<{ deals: DealRecord[]; total: number }> {
     const safeLimit = Math.min(Math.max(1, limit), 100);
     const safeOffset = Math.max(0, offset);
 
     const rows = statusFilter
-      ? (this.db
-          .prepare(`SELECT * FROM deals WHERE status = ? ORDER BY created_at DESC`)
-          .all(statusFilter) as Record<string, unknown>[])
-      : (this.db.prepare(`SELECT * FROM deals ORDER BY created_at DESC`).all() as Record<
-          string,
-          unknown
-        >[]);
+      ? await this.db.query<DealRow>(
+          `SELECT ${DEAL_COLUMNS} FROM deals WHERE status = ? ORDER BY created_at DESC`,
+          [statusFilter]
+        )
+      : await this.db.query<DealRow>(`SELECT ${DEAL_COLUMNS} FROM deals ORDER BY created_at DESC`);
 
     const viewerLower = viewer.actorAddress.toLowerCase();
     const authorized: DealRecord[] = [];
 
     for (const row of rows) {
-      const dealId = row.deal_id as string;
-      const isOrig = (row.originator_address as string).toLowerCase() === viewerLower;
+      const dealId = row.deal_id;
+      const isOrig = row.originator_address.toLowerCase() === viewerLower;
       let hasLegAccess = isOrig;
       if (!hasLegAccess) {
-        const legs = this.getAllStoredLegs(dealId);
+        const legs = await this.getAllStoredLegs(dealId);
         hasLegAccess = legs.some(
           (l) =>
             l.actorAddress.toLowerCase() === viewerLower ||
@@ -328,14 +484,14 @@ export class DealService {
       if (hasLegAccess) {
         authorized.push({
           dealId,
-          dealIdBytes32: row.deal_id_bytes32 as string,
-          originatorAddress: row.originator_address as string,
-          originatorQieId: row.originator_qie_id as string,
-          dealRoot: row.deal_root as string,
-          totalAmountBaseUnits: isOrig ? (row.total_amount_base_units as string) : "REDACTED",
-          expiresAt: row.expires_at as number,
-          status: row.status as DealRecord["status"],
-          createdAt: row.created_at as string,
+          dealIdBytes32: row.deal_id_bytes32,
+          originatorAddress: row.originator_address,
+          originatorQieId: row.originator_qie_id,
+          dealRoot: row.deal_root,
+          totalAmountBaseUnits: isOrig ? row.total_amount_base_units : "REDACTED",
+          expiresAt: Number(row.expires_at),
+          status: row.status,
+          createdAt: row.created_at,
         });
       }
     }
