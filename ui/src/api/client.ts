@@ -43,6 +43,14 @@ export interface ScopedDealView {
 }
 
 /** Body of POST /api/deals. The UI passes the user's JSON through; the API validates it. */
+export interface DealSummary {
+  dealId: string;
+  status: string;
+  totalAmountBaseUnits: string;
+  expiresAt: number;
+  createdAt: string;
+}
+
 export interface CreateDealInput {
   dealId: string;
   dealSalt?: string;
@@ -130,6 +138,10 @@ export class ChartaClient {
       throw new ChartaApiError(res.status, typeof msg === "string" ? msg : `Request failed (${res.status})`);
     }
     return payload as T;
+  }
+
+  listDeals(): Promise<{ deals: DealSummary[]; total: number }> {
+    return this.request("GET", "/api/deals?limit=100");
   }
 
   getView(dealId: string): Promise<ScopedDealView> {

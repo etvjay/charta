@@ -27,8 +27,9 @@ const created = {
   totalAmountBaseUnits: "42000000", expiresAt: 1900000000, commitments: ["0x" + "44".repeat(32)], legThresholds: [1],
 };
 
-function mount(path: string, opts: { view?: ScopedDealView; connected?: boolean; getView?: ReturnType<typeof vi.fn>; connectWallet?: () => Promise<never> } = {}) {
+function mount(path: string, opts: { view?: ScopedDealView; connected?: boolean; noKey?: boolean; deals?: unknown[]; listFails?: boolean; getView?: ReturnType<typeof vi.fn>; connectWallet?: () => Promise<never> } = {}) {
   const client = {
+    listDeals: opts.listFails ? vi.fn().mockRejectedValue(new ChartaApiError(0, "Could not reach the API")) : vi.fn(async () => ({ deals: opts.deals ?? [], total: (opts.deals ?? []).length })),
     getView: opts.getView ?? vi.fn(async () => opts.view ?? viewOf([leg("ACTOR")])),
     createDeal: vi.fn(async () => created),
     relayClaim: vi.fn(async () => ({ txHash: "0xclaimtx" })),
@@ -40,7 +41,7 @@ function mount(path: string, opts: { view?: ScopedDealView; connected?: boolean;
     grantMandate: vi.fn(async () => ({ txHash: "0xmandatetx" })),
     signClaim: vi.fn(async () => ({ signature: "0xclaimsig", actor: ADDR })),
   };
-  const initial = opts.connected === false ? undefined : { baseUrl: "http://localhost:8080", apiKey: "k", signer, address: ADDR };
+  const initial = opts.connected === false ? undefined : { baseUrl: "http://localhost:8080", apiKey: opts.noKey ? "" : "k", signer, address: ADDR };
   const router = createMemoryRouter(
     [{
       path: "/app",
@@ -57,10 +58,10 @@ function mount(path: string, opts: { view?: ScopedDealView; connected?: boolean;
   return { client, chainOps, router };
 }
 
-describe("connect page", () => {
+describe("settings page", () => {
   it("defaults to testnet and switches presets", async () => {
     const user = userEvent.setup();
-    mount("/app/connect", { connected: false });
+    mount("/app/settings", { connected: false });
     expect(screen.getByLabelText("Chain ID")).toHaveValue("1983");
     expect(screen.getByLabelText("Vault address")).toHaveValue("0x8514bCb1c32D9C62877079eA18Ef864a9aAB0b0b");
     await user.selectOptions(screen.getByLabelText("Network"), "mainnet");
@@ -69,26 +70,10 @@ describe("connect page", () => {
     expect(screen.getByLabelText("QUSDC address")).toHaveValue("0x3F43DA82eC9A4f5285F10FaF1F26EcA7319E5DA5");
   });
 
-  it("connects the wallet and shows the short address", async () => {
-    const user = userEvent.setup();
-    mount("/app/connect", { connected: false });
-    await user.type(screen.getByLabelText("API key"), "k");
-    await user.click(screen.getByRole("button", { name: "Connect wallet" }));
-    expect(await screen.findAllByText(/0xAbC0…0001/)).not.toHaveLength(0);
-    expect(screen.getByRole("link", { name: "Continue" })).toHaveAttribute("href", "/app");
-  });
-
-  it("shows a wallet error", async () => {
-    const user = userEvent.setup();
-    mount("/app/connect", { connected: false, connectWallet: async () => { throw new Error("QIE Wallet not found"); } });
-    await user.click(screen.getByRole("button", { name: "Connect wallet" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("QIE Wallet not found");
-  });
-
   it("never writes the API key to storage and masks it", async () => {
     const user = userEvent.setup();
     const spy = vi.spyOn(Storage.prototype, "setItem");
-    mount("/app/connect", { connected: false });
+    mount("/app/settings", { connected: false });
     await user.type(screen.getByLabelText("API key"), "secret-key");
     expect(spy).not.toHaveBeenCalled();
     expect(screen.getByLabelText("API key")).toHaveAttribute("type", "password");
@@ -96,22 +81,54 @@ describe("connect page", () => {
   });
 });
 
-describe("layout", () => {
-  it("sends a visitor who is not connected to the connect page", () => {
+describe("top bar", () => {
+  it("asks a visitor to connect a wallet, with the button at the top right", () => {
     mount("/app", { connected: false });
-    expect(screen.getByRole("link", { name: "Connect" })).toHaveAttribute("href", "/app/connect");
+    expect(screen.getByRole("heading", { name: "Connect your wallet" })).toBeInTheDocument();
+    expect(within(screen.getByRole("banner")).getByRole("button", { name: "Connect wallet" })).toBeInTheDocument();
     expect(screen.queryByLabelText("Deal ID")).not.toBeInTheDocument();
   });
 
-  it("shows the connection strip and nav when connected", () => {
+  it("connects the wallet and shows the short address in place of the button", async () => {
+    const user = userEvent.setup();
+    mount("/app", { connected: false });
+    await user.click(screen.getByRole("button", { name: "Connect wallet" }));
+    expect(await within(screen.getByRole("banner")).findByText(/0xAbC0…0001/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Connect wallet" })).not.toBeInTheDocument();
+  });
+
+  it("shows a wallet error", async () => {
+    const user = userEvent.setup();
+    mount("/app", { connected: false, connectWallet: async () => { throw new Error("QIE Wallet not found"); } });
+    await user.click(screen.getByRole("button", { name: "Connect wallet" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("QIE Wallet not found");
+  });
+
+  it("asks for the API key once the wallet is connected", () => {
+    mount("/app", { noKey: true });
+    expect(screen.getByRole("heading", { name: "Add your API key" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open settings" })).toHaveAttribute("href", "/app/settings");
+  });
+
+  it("has only in-app navigation", () => {
     mount("/app");
-    expect(screen.getByText(/0xAbC0…0001/)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "New deal" })).toHaveAttribute("href", "/app/deals/new");
-    expect(screen.getByRole("link", { name: "Deals" })).toHaveAttribute("href", "/app");
+    const nav = screen.getByRole("navigation", { name: "App" });
+    expect(within(nav).getByRole("link", { name: "Deals" })).toHaveAttribute("href", "/app");
+    expect(within(nav).getByRole("link", { name: "New deal" })).toHaveAttribute("href", "/app/deals/new");
+    expect(within(nav).getByRole("link", { name: "Settings" })).toHaveAttribute("href", "/app/settings");
+    expect(screen.queryByRole("navigation", { name: "Primary" })).not.toBeInTheDocument();
+  });
+
+  it("switches the network preset and warns on mainnet", async () => {
+    const user = userEvent.setup();
+    mount("/app");
+    await user.click(screen.getByRole("button", { name: "Mainnet" }));
+    expect(screen.getByRole("button", { name: "Mainnet" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText(/moves real QUSDC/)).toBeInTheDocument();
   });
 });
 
-describe("open deal page", () => {
+describe("deals page", () => {
   it("opens a deal by id on its own page", async () => {
     const user = userEvent.setup();
     mount("/app");
@@ -119,8 +136,20 @@ describe("open deal page", () => {
     await user.click(screen.getByRole("button", { name: "Open deal" }));
     expect(await screen.findByRole("heading", { name: /deal-1/ })).toBeInTheDocument();
   });
-});
 
+  it("lists the deals the API returns for the wallet", async () => {
+    mount("/app", { deals: [{ dealId: "PO-9", status: "FUNDED", totalAmountBaseUnits: "42000000", expiresAt: 1900000000, createdAt: "2026-11-28" }] });
+    const list = await screen.findByRole("list", { name: "Your deals" });
+    expect(within(list).getByRole("link", { name: "PO-9" })).toHaveAttribute("href", "/app/deals/PO-9");
+    expect(within(list).getByText(/FUNDED/)).toBeInTheDocument();
+  });
+
+  it("still works when the list cannot be loaded", async () => {
+    mount("/app", { listFails: true });
+    expect(await screen.findByText(/Could not reach/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Deal ID")).toBeInTheDocument();
+  });
+});
 describe("deal page", () => {
   it("loads once and lists legs with links to each leg page", async () => {
     const { client } = mount("/app/deals/deal-1", { view: viewOf([leg("ACTOR", 0), leg("ACTOR", 1, { settledTxHash: "0x" + "ab".repeat(32) })]) });
@@ -241,26 +270,18 @@ describe("new deal form", () => {
     await user.click(screen.getByRole("button", { name: "Create and fund" }));
     await screen.findByText(/0xfundtx/);
     await user.click(screen.getByRole("link", { name: "Deals" }));
-    expect(within(screen.getByRole("list", { name: "Deals in this session" })).getByRole("link", { name: "deal-1" })).toBeInTheDocument();
+    expect(within(await screen.findByRole("list", { name: "Your deals" })).getByRole("link", { name: "deal-1" })).toBeInTheDocument();
   });
 });
 
-describe("sidebar", () => {
-  it("switches the preset from the sidebar", async () => {
-    const user = userEvent.setup();
-    mount("/app");
-    await user.click(screen.getByRole("button", { name: "Mainnet" }));
-    expect(screen.getByText("QIE Mainnet (1990)")).toBeInTheDocument();
-    expect(screen.getByText(/moves real QUSDC/)).toBeInTheDocument();
-  });
-
+describe("wallet network", () => {
   it("warns when the wallet is on another chain and switches it", async () => {
     const user = userEvent.setup();
     const send = vi.fn(async (_m: string, _p: unknown[]) => null);
     let chainId = 1n;
     const provider = { getNetwork: async () => ({ chainId }), send: async (m: string, p: unknown[]) => { chainId = 1983n; return send(m, p); } };
     const wrongSigner = { ...(signer as object), provider } as never;
-    const client = { getView: vi.fn(), createDeal: vi.fn(), relayClaim: vi.fn(), getReceipt: vi.fn() };
+    const client = { listDeals: vi.fn(async () => ({ deals: [], total: 0 })), getView: vi.fn(), createDeal: vi.fn(), relayClaim: vi.fn(), getReceipt: vi.fn() };
     const router = createMemoryRouter(
       [{ path: "/app", element: (<SessionProvider makeClient={() => client as never} initial={{ baseUrl: "http://x", apiKey: "k", signer: wrongSigner, address: ADDR }}><AppLayout /></SessionProvider>), children: appChildren }],
       { initialEntries: ["/app"] }

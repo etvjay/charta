@@ -4,11 +4,12 @@ import { NavBar } from "./NavBar";
 
 export function Layout() {
   const { pathname } = useLocation();
+  const inApp = pathname === "/app" || pathname.startsWith("/app/");
   const bare = pathname === "/app" || pathname.startsWith("/app/") || pathname === "/docs" || pathname.startsWith("/docs/");
   return (
     <div className="frame">
       <div className="sheet">
-        <NavBar />
+        {!inApp && <NavBar />}
         <Outlet />
       </div>
       {!bare && <Footer />}

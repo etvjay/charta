@@ -1,29 +1,55 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import type { DealSummary } from "../../api/client";
+import { formatQusdc } from "../format";
 import { useSession } from "../session";
 
 export function OpenDealPage() {
-  const { known, views } = useSession();
+  const { client, known } = useSession();
+  const [listed, setListed] = useState<DealSummary[]>([]);
+  const [listError, setListError] = useState("");
   const [dealId, setDealId] = useState("");
   const navigate = useNavigate();
   const id = dealId.trim();
 
+  useEffect(() => {
+    let live = true;
+    client()
+      .listDeals()
+      .then((r) => live && setListed(r.deals))
+      .catch((err) => live && setListError(err instanceof Error ? err.message : "Could not load your deals"));
+    return () => {
+      live = false;
+    };
+  }, [client]);
+
+  const extra = known.filter((k) => !listed.some((d) => d.dealId === k));
+
   return (
     <section>
       <h1>Deals</h1>
-      <p className="app-note">Deals you opened or created in this session. Open any deal by its ID to see the part your wallet is allowed to see.</p>
+      <p className="app-note">Deals your wallet is part of. Open one to see the part you are allowed to see.</p>
 
-      {known.length > 0 ? (
-        <ul className="app-list" aria-label="Deals in this session">
-          {known.map((k) => (
+      {listError && <p className="app-error">{listError}</p>}
+      {listed.length > 0 || extra.length > 0 ? (
+        <ul className="app-list" aria-label="Your deals">
+          {listed.map((d) => (
+            <li key={d.dealId}>
+              <Link to={`/app/deals/${encodeURIComponent(d.dealId)}`}>{d.dealId}</Link>
+              <span className="app-status">
+                {d.status}, <span className="num">{formatQusdc(d.totalAmountBaseUnits)}</span>
+              </span>
+            </li>
+          ))}
+          {extra.map((k) => (
             <li key={k}>
               <Link to={`/app/deals/${encodeURIComponent(k)}`}>{k}</Link>
-              <span className="app-status">{views[k] ? `${views[k].status}, ${views[k].legs.length} leg${views[k].legs.length === 1 ? "" : "s"}` : "Not loaded"}</span>
+              <span className="app-status">Opened in this session</span>
             </li>
           ))}
         </ul>
       ) : (
-        <p className="app-empty">No deals yet. Open one by ID below, or create a new deal.</p>
+        !listError && <p className="app-empty">No deals yet. Create one, or open a deal by its ID below.</p>
       )}
 
       <form

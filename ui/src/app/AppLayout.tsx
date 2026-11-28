@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
+import { Logo } from "../components/Logo";
 import { shortHex } from "./format";
 import { NETWORKS, type NetworkKey } from "./networks";
 import { useSession } from "./session";
@@ -7,40 +8,49 @@ import { useSession } from "./session";
 export function AppLayout() {
   const session = useSession();
   const { pathname } = useLocation();
-  const [switchError, setSwitchError] = useState("");
-  const onConnect = pathname === "/app/connect";
-  const gated = !session.connected && !onConnect;
+  const [notice, setNotice] = useState("");
+  const onSettings = pathname === "/app/settings";
   const wrongChain = session.signer && session.walletChainId !== null && session.walletChainId !== session.chain.chainId;
 
-  async function onSwitch() {
-    setSwitchError("");
+  async function onConnect() {
+    setNotice("");
     try {
-      await session.switchWalletNetwork();
+      await session.connect();
     } catch (err) {
-      setSwitchError(err instanceof Error ? err.message : "Could not switch the network");
+      setNotice(err instanceof Error ? err.message : "Could not connect the wallet");
     }
   }
 
+  async function onSwitch() {
+    setNotice("");
+    try {
+      await session.switchWalletNetwork();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "Could not switch the network");
+    }
+  }
+
+  let gate: "wallet" | "key" | null = null;
+  if (!onSettings) {
+    if (!session.signer) gate = "wallet";
+    else if (!session.apiKey || !session.baseUrl.trim()) gate = "key";
+  }
+
   return (
-    <div className="app-shell">
-      <aside className="app-side">
+    <div className="app-frame">
+      <header className="app-top">
+        <Link to="/" className="app-brand" aria-label="Charta home">
+          <Logo />
+          <span>Charta</span>
+        </Link>
         <nav aria-label="App" className="app-nav">
-          <NavLink to="/app/connect">Connect</NavLink>
           <NavLink to="/app" end>
             Deals
           </NavLink>
           <NavLink to="/app/deals/new">New deal</NavLink>
+          <NavLink to="/app/settings">Settings</NavLink>
         </nav>
-
-        <div className="app-conn">
-          {session.connected ? (
-            <p className="app-conn-line">
-              <span className="app-dot" aria-hidden="true" />
-              <span>{shortHex(session.address)}</span>
-            </p>
-          ) : (
-            <p className="app-conn-line">Not connected</p>
-          )}
+        <div className="app-top-right">
           <div role="group" aria-label="Choose network" className="app-seg">
             {(["testnet", "mainnet"] as NetworkKey[]).map((key) => (
               <button
@@ -54,12 +64,26 @@ export function AppLayout() {
               </button>
             ))}
           </div>
-          <p className="app-side-note">{NETWORKS[session.network].label}</p>
-          {session.network === "mainnet" && <p className="app-side-note">Mainnet moves real QUSDC.</p>}
+          {session.signer ? (
+            <span className="app-wallet-chip">
+              <span className="app-dot" aria-hidden="true" />
+              {shortHex(session.address)}
+            </span>
+          ) : (
+            <button type="button" className="btn btn-dark" onClick={onConnect}>
+              Connect wallet
+            </button>
+          )}
         </div>
-      </aside>
+      </header>
 
       <main className="app-main">
+        {session.network === "mainnet" && <p className="app-side-note">Mainnet moves real QUSDC.</p>}
+        {notice && (
+          <p role="alert" className="app-error">
+            {notice}
+          </p>
+        )}
         {wrongChain && (
           <div role="status" className="app-warn">
             <p>
@@ -68,20 +92,24 @@ export function AppLayout() {
             <button type="button" className="btn btn-outline" onClick={onSwitch}>
               Switch wallet network
             </button>
-            {switchError && <p className="app-error">{switchError}</p>}
           </div>
         )}
-        {gated ? (
+        {gate === "wallet" && (
           <section className="app-gate">
-            <h1>Connect first</h1>
-            <p className="app-note">Add your API key and wallet to open or create a deal.</p>
-            <Link className="btn btn-dark" to="/app/connect">
-              Go to connection
+            <h1>Connect your wallet</h1>
+            <p className="app-note">Use the button at the top right. The wallet signs every request to the API, and it never leaves your browser.</p>
+          </section>
+        )}
+        {gate === "key" && (
+          <section className="app-gate">
+            <h1>Add your API key</h1>
+            <p className="app-note">The API needs the key your operator issued, and your wallet signature, on every request.</p>
+            <Link className="btn btn-dark" to="/app/settings">
+              Open settings
             </Link>
           </section>
-        ) : (
-          <Outlet />
         )}
+        {!gate && <Outlet />}
       </main>
     </div>
   );

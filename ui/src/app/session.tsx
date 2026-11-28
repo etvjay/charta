@@ -4,6 +4,7 @@ import {
   ChartaClient,
   type CreateDealInput,
   type CreateDealResponse,
+  type DealSummary,
   type RelayClaimPayload,
   type ScopedDealView,
 } from "../api/client";
@@ -12,6 +13,7 @@ import { createQieBrowserProvider, discoverQieProvider } from "../wallet/qieWall
 import { NETWORKS, type NetworkKey } from "./networks";
 
 export interface ClientLike {
+  listDeals(): Promise<{ deals: DealSummary[]; total: number }>;
   getView(dealId: string): Promise<ScopedDealView>;
   createDeal(input: CreateDealInput, idempotencyKey?: string): Promise<CreateDealResponse>;
   relayClaim(dealId: string, payload: RelayClaimPayload): Promise<{ txHash: string }>;
