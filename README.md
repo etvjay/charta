@@ -17,7 +17,7 @@ Coordinate multi-party B2B deals on **one shared transaction**. Scoped API views
   - Optional QIE Pass HMAC adapter & Mainnet QIEDEX `QIE -> QUSDC` swap quote adapter.
   - API-created deals are payout-only. See [Known limits](#known-limits).
 - **`ui/` (Vite + React + TypeScript):**
-  - Marketing site and docs shell (`npm run dev`, `npm test`), with a role-picker preview that uses labeled illustrative data. It makes no API or vault calls yet. The EIP-6963 (`me.qiewallet` / `window.qie`) wallet helper is kept for the live app.
+  - Marketing site and docs shell (`npm run dev`, `npm test`), with a role-picker preview that uses labeled illustrative data. The `/app` page connects QIE Wallet (EIP-6963 `me.qiewallet` / `window.qie`), takes an API URL, API key, and deal ID, and shows the scoped view for that wallet (read only, each request wallet-signed, key kept in memory). Set `CORS_ALLOWED_ORIGINS` on the API to the UI origin. No vault calls yet.
 
 ## Quickstart & Verification
 
