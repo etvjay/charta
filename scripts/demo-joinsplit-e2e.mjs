@@ -7,8 +7,10 @@ import {
   JsonRpcProvider,
   NonceManager,
   Wallet,
+  keccak256,
   toBeHex,
 } from "../api/node_modules/ethers/lib.esm/index.js";
+import { computeDealId, encodePlonkProof, randomDealSalt } from "../sdk/dist/index.js";
 import { encryptNoteEnvelope, decryptNoteEnvelope } from "../api/dist/crypto/noteEncryption.js";
 
 const require = createRequire(import.meta.url);
@@ -17,8 +19,11 @@ const { buildPoseidon } = require("../api/node_modules/circomlibjs/main.js");
 
 const ANVIL_PORT = 18547;
 const ANVIL_RPC = `http://127.0.0.1:${ANVIL_PORT}`;
+// Standard public Anvil test keys (local only, never use on mainnet)
 const PK_ORIG = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
 const PK_SUP = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d";
+const CONTRACTS_OUT = "/home/ubuntu/qie/contracts/out";
+const CIRCUITS_BUILD = "/home/ubuntu/qie/circuits/build";
 
 async function waitForRpc(provider) {
   for (let i = 0; i < 30; i++) {
@@ -33,9 +38,57 @@ async function waitForRpc(provider) {
 }
 
 function loadArtifact(contractName, fileName) {
-  const path = `/home/ubuntu/qie/contracts/out/${fileName}/${contractName}.json`;
+  const path = `${CONTRACTS_OUT}/${fileName}/${contractName}.json`;
   const json = JSON.parse(readFileSync(path, "utf8"));
   return { abi: json.abi, bytecode: json.bytecode.object };
+}
+
+/** Deploys the vault with its PLONK adapters as constructor arguments (no setters). */
+async function deployVaultStack(deployer) {
+  const deploy = async (art, args = []) => {
+    const c = await new ContractFactory(art.abi, art.bytecode, deployer).deploy(...args);
+    await c.waitForDeployment();
+    return c;
+  };
+  const qusdc = await deploy(loadArtifact("MockQUSDC", "MockQUSDC.sol"));
+  const dcPlonk = await deploy(loadArtifact("DealClaimPlonkVerifier", "DealClaimPlonkVerifier.sol"));
+  const dcAdapter = await deploy(loadArtifact("ZKDealVerifierAdapter", "ZKDealVerifierAdapter.sol"), [
+    await dcPlonk.getAddress(),
+  ]);
+  const jsPlonk = await deploy(loadArtifact("JoinSplitPlonkVerifier", "JoinSplitPlonkVerifier.sol"));
+  const jsAdapter = await deploy(loadArtifact("JoinSplitVerifierAdapter", "JoinSplitVerifierAdapter.sol"), [
+    await jsPlonk.getAddress(),
+  ]);
+  const vault = await deploy(loadArtifact("ConfidentialDealVault", "ConfidentialDealVault.sol"), [
+    await qusdc.getAddress(),
+    await dcAdapter.getAddress(),
+    await jsAdapter.getAddress(),
+  ]);
+  return { qusdc, vault };
+}
+
+/** Same PLONK helper as demo-zk-e2e.mjs: snarkjs proof, off-chain check, vault calldata. */
+async function provePlonk(name, input) {
+  const t0 = Date.now();
+  const { proof, publicSignals } = await snarkjs.plonk.fullProve(
+    input,
+    `${CIRCUITS_BUILD}/${name}_js/${name}.wasm`,
+    `${CIRCUITS_BUILD}/${name}_plonk.zkey`
+  );
+  const proveMs = Date.now() - t0;
+  const vk = JSON.parse(readFileSync(`${CIRCUITS_BUILD}/${name}_plonk_vk.json`, "utf8"));
+  if (!(await snarkjs.plonk.verify(vk, publicSignals, proof))) {
+    throw new Error(`${name}: off-chain PLONK verification failed`);
+  }
+  const calldata = await snarkjs.plonk.exportSolidityCallData(proof, publicSignals);
+  const [proofWords, signalWords] = JSON.parse(`[${calldata.replace("][", "],[")}]`);
+  if (proofWords.length !== 24) throw new Error(`${name}: expected 24 proof words`);
+  const proofBytes = AbiCoder.defaultAbiCoder().encode(["uint256[24]"], [proofWords]);
+  if (encodePlonkProof(proof, publicSignals).proof !== proofBytes) {
+    throw new Error(`${name}: SDK encodePlonkProof disagrees with snarkjs calldata`);
+  }
+  const publicInputs = signalWords.map((w) => toBeHex(BigInt(w), 32));
+  return { proofBytes, publicInputs, proveMs };
 }
 
 async function main() {
@@ -49,29 +102,23 @@ async function main() {
 
     const orig = new NonceManager(new Wallet(PK_ORIG, provider));
     const sup = new NonceManager(new Wallet(PK_SUP, provider));
+    const origAddr = await orig.getAddress();
     const supAddr = await sup.getAddress();
     const subcontractor = Wallet.createRandom();
     const supplierChange = Wallet.createRandom();
 
-    const mockArt = loadArtifact("MockQUSDC", "MockQUSDC.sol");
-    const vaultArt = loadArtifact("ConfidentialDealVault", "ConfidentialDealVault.sol");
-    const jsGrothArt = loadArtifact("JoinSplitGroth16Verifier", "JoinSplitVerifier.sol");
-    const jsAdapterArt = loadArtifact("JoinSplitVerifierAdapter", "JoinSplitVerifierAdapter.sol");
+    const { qusdc, vault } = await deployVaultStack(orig);
+    const vaultAddr = await vault.getAddress();
+    const qusdcAddr = await qusdc.getAddress();
+    console.log("1. Deployed MockQUSDC, DealClaimPlonkVerifier, JoinSplitPlonkVerifier, both adapters and ConfidentialDealVault (constructor wiring, no setters)");
 
-    const qusdc = await new ContractFactory(mockArt.abi, mockArt.bytecode, orig).deploy();
-    await qusdc.waitForDeployment();
-    const vault = await new ContractFactory(vaultArt.abi, vaultArt.bytecode, orig).deploy(await qusdc.getAddress());
-    await vault.waitForDeployment();
-    const jsGroth = await new ContractFactory(jsGrothArt.abi, jsGrothArt.bytecode, orig).deploy();
-    await jsGroth.waitForDeployment();
-    const jsAdapter = await new ContractFactory(jsAdapterArt.abi, jsAdapterArt.bytecode, orig).deploy(await jsGroth.getAddress());
-    await jsAdapter.waitForDeployment();
-    await (await vault.setJoinSplitVerifier(await jsAdapter.getAddress())).wait();
+    const dealSalt = randomDealSalt();
+    const dealId = computeDealId(origAddr, dealSalt);
+    const dealIdVal = BigInt(dealId);
 
     const poseidon = await buildPoseidon();
     const F = poseidon.F;
 
-    const dealIdVal = 2026002n;
     const legIndexVal = 0n;
     const inAmount = 10_000_000_000n;
     const inStealth = Wallet.createRandom().address;
@@ -89,94 +136,78 @@ async function main() {
     const outSalt1 = 333444555666n;
     const outCommitment1Big = F.toObject(poseidon([dealIdVal, legIndexVal, BigInt(supplierChange.address), outAmount1, outSalt1]));
 
-    const dealIdBytes = toBeHex(dealIdVal, 32);
     const inCBytes = toBeHex(inCommitmentBig, 32);
     const inNBytes = toBeHex(inNullifierBig, 32);
     const outC0Bytes = toBeHex(outCommitment0Big, 32);
     const outC1Bytes = toBeHex(outCommitment1Big, 32);
     const expiresAt = Math.floor(Date.now() / 1000) + 86400;
 
-    await (await qusdc.mint(await orig.getAddress(), inAmount)).wait();
-    await (await qusdc.approve(await vault.getAddress(), inAmount)).wait();
-    await (
-      await vault.createAndFundDeal(dealIdBytes, toBeHex(888n, 32), inAmount, expiresAt, [inCBytes], [1])
-    ).wait();
-    await (await vault.grantMandate(dealIdBytes, supAddr, 1n, inAmount, expiresAt)).wait();
-    await (await vault.connect(sup).approveLeg(dealIdBytes, 0)).wait();
-
-    // Generate JoinSplit Groth16 Proof
-    const t0 = Date.now();
-    const { proof } = await snarkjs.groth16.fullProve(
-      {
-        dealId: dealIdVal.toString(),
-        legIndex: "0",
-        inCommitment: inCommitmentBig.toString(),
-        inNullifier: inNullifierBig.toString(),
-        outCommitment0: outCommitment0Big.toString(),
-        outCommitment1: outCommitment1Big.toString(),
-        inAmount: inAmount.toString(),
-        inStealthAddr: BigInt(inStealth).toString(),
-        inSalt: inSalt.toString(),
-        inSecret: inSecret.toString(),
-        outAmount0: outAmount0.toString(),
-        outStealthAddr0: BigInt(subcontractor.address).toString(),
-        outSalt0: outSalt0.toString(),
-        outAmount1: outAmount1.toString(),
-        outStealthAddr1: BigInt(supplierChange.address).toString(),
-        outSalt1: outSalt1.toString(),
-      },
-      "/home/ubuntu/qie/circuits/build/joinsplit_js/joinsplit.wasm",
-      "/home/ubuntu/qie/circuits/build/joinsplit_final.zkey"
-    );
-    console.log(`1. Generated JoinSplit Groth16 proof in ${Date.now() - t0} ms`);
-
-    const encodedProof = AbiCoder.defaultAbiCoder().encode(
-      ["uint256[2]", "uint256[2][2]", "uint256[2]"],
-      [
-        [BigInt(proof.pi_a[0]), BigInt(proof.pi_a[1])],
-        [
-          [BigInt(proof.pi_b[0][1]), BigInt(proof.pi_b[0][0])],
-          [BigInt(proof.pi_b[1][1]), BigInt(proof.pi_b[1][0])],
-        ],
-        [BigInt(proof.pi_c[0]), BigInt(proof.pi_c[1])],
-      ]
-    );
-
-    // Encrypt both output notes using ECDH + HKDF-SHA256 + AES-256-GCM
+    // Encrypt both output notes BEFORE proving. The proof binds notesHash to these exact bytes:
+    // notesHash = keccak256(abi.encode(enc0, enc1)) >> 3, the same value as the vault's _notesHash.
     const enc0 = encryptNoteEnvelope(subcontractor.signingKey.compressedPublicKey, {
-      dealId: dealIdBytes,
+      dealId,
       legIndex: 0,
       stealthAddress: subcontractor.address,
       amountBaseUnits: outAmount0.toString(),
       salt: outSalt0.toString(),
     });
     const enc1 = encryptNoteEnvelope(supplierChange.signingKey.compressedPublicKey, {
-      dealId: dealIdBytes,
+      dealId,
       legIndex: 0,
       stealthAddress: supplierChange.address,
       amountBaseUnits: outAmount1.toString(),
       salt: outSalt1.toString(),
     });
+    const notesHash = BigInt(keccak256(AbiCoder.defaultAbiCoder().encode(["bytes", "bytes"], [enc0, enc1]))) >> 3n;
 
-    const vaultBalBefore = await qusdc.balanceOf(await vault.getAddress());
+    await (await qusdc.mint(origAddr, inAmount)).wait();
+    await (await qusdc.approve(vaultAddr, inAmount)).wait();
+    await (
+      await vault.createAndFundDeal(dealId, dealSalt, toBeHex(888n, 32), inAmount, expiresAt, [inCBytes], [1])
+    ).wait();
+    await (await vault.grantMandate(dealId, supAddr, 1n, inAmount, expiresAt)).wait();
+    const joinSplitDigest = await vault.joinSplitApprovalDigest(
+      dealId,
+      0,
+      inCBytes,
+      inNBytes,
+      [outC0Bytes, outC1Bytes],
+      [enc0, enc1]
+    );
+    await (await vault.connect(sup).approveTransfer(dealId, 0, joinSplitDigest)).wait();
+
+    const { proofBytes, publicInputs, proveMs } = await provePlonk("joinsplit", {
+      dealId: dealIdVal.toString(),
+      legIndex: "0",
+      inCommitment: inCommitmentBig.toString(),
+      inNullifier: inNullifierBig.toString(),
+      outCommitment0: outCommitment0Big.toString(),
+      outCommitment1: outCommitment1Big.toString(),
+      notesHash: notesHash.toString(),
+      inAmount: inAmount.toString(),
+      inStealthAddr: BigInt(inStealth).toString(),
+      inSalt: inSalt.toString(),
+      inSecret: inSecret.toString(),
+      outAmount0: outAmount0.toString(),
+      outStealthAddr0: BigInt(subcontractor.address).toString(),
+      outSalt0: outSalt0.toString(),
+      outAmount1: outAmount1.toString(),
+      outStealthAddr1: BigInt(supplierChange.address).toString(),
+      outSalt1: outSalt1.toString(),
+    });
+    if (publicInputs[6] !== toBeHex(notesHash, 32)) throw new Error("notesHash public input mismatch");
+    console.log(`1. Generated and verified real PLONK JoinSplit proof in ${proveMs} ms (notesHash bound)`);
+
+    const vaultBalBefore = await qusdc.balanceOf(vaultAddr);
     const tx = await vault
       .connect(sup)
-      .transferConfidentialNoteWithZKProof(
-        dealIdBytes,
-        0,
-        inCBytes,
-        inNBytes,
-        [outC0Bytes, outC1Bytes],
-        [enc0, enc1],
-        encodedProof
-      );
+      .transferConfidentialNoteWithZKProof(dealId, 0, inCBytes, inNBytes, [outC0Bytes, outC1Bytes], [enc0, enc1], proofBytes);
     const receipt = await tx.wait();
-    const vaultBalAfter = await qusdc.balanceOf(await vault.getAddress());
+    const vaultBalAfter = await qusdc.balanceOf(vaultAddr);
 
-    console.log(`2. On-chain JoinSplit tx: ${receipt.hash}`);
+    console.log(`2. On-chain PLONK JoinSplit tx: ${receipt.hash}`);
     console.log(`   Vault QUSDC balance unchanged: ${vaultBalBefore} == ${vaultBalAfter} (ZERO ERC-20 Transfer logs!)`);
 
-    // Verify subcontractor can decrypt their EncryptedNoteCreated event from on-chain logs
     const parsedEvents = receipt.logs
       .map((l) => {
         try {
@@ -187,11 +218,10 @@ async function main() {
       })
       .filter((e) => e && e.name === "EncryptedNoteCreated");
 
-    const subCiphertext = parsedEvents[0].args.encryptedNote;
-    const decrypted = decryptNoteEnvelope(subcontractor.privateKey, subCiphertext);
+    const decrypted = decryptNoteEnvelope(subcontractor.privateKey, parsedEvents[0].args.encryptedNote);
     console.log(`3. Subcontractor decrypted on-chain EncryptedNoteCreated: amount=${decrypted.amountBaseUnits} (6000.000000 QUSDC)`);
 
-    console.log("\nZK JOINSPLIT + ENCRYPTED TRANSFER E2E COMPLETE!");
+    console.log("\nPLONK JOINSPLIT + ENCRYPTED TRANSFER E2E COMPLETE!");
   } finally {
     anvil.kill("SIGTERM");
   }

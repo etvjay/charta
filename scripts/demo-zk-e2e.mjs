@@ -1,7 +1,15 @@
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { AbiCoder, Contract, ContractFactory, JsonRpcProvider, NonceManager, Wallet, toBeHex } from "../api/node_modules/ethers/lib.esm/index.js";
+import {
+  AbiCoder,
+  ContractFactory,
+  JsonRpcProvider,
+  NonceManager,
+  Wallet,
+  toBeHex,
+} from "../api/node_modules/ethers/lib.esm/index.js";
+import { computeDealId, encodePlonkProof, randomDealSalt } from "../sdk/dist/index.js";
 
 const require = createRequire(import.meta.url);
 const snarkjs = require("../api/node_modules/snarkjs/build/main.cjs");
@@ -9,8 +17,11 @@ const { buildPoseidon } = require("../api/node_modules/circomlibjs/main.js");
 
 const ANVIL_PORT = 18546;
 const ANVIL_RPC = `http://127.0.0.1:${ANVIL_PORT}`;
+// Standard public Anvil test keys (local only, never use on mainnet)
 const PK_ORIG = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
 const PK_SUP = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d";
+const CONTRACTS_OUT = "/home/ubuntu/qie/contracts/out";
+const CIRCUITS_BUILD = "/home/ubuntu/qie/circuits/build";
 
 async function waitForRpc(provider) {
   for (let i = 0; i < 30; i++) {
@@ -25,9 +36,62 @@ async function waitForRpc(provider) {
 }
 
 function loadArtifact(contractName, fileName) {
-  const path = `/home/ubuntu/qie/contracts/out/${fileName}/${contractName}.json`;
+  const path = `${CONTRACTS_OUT}/${fileName}/${contractName}.json`;
   const json = JSON.parse(readFileSync(path, "utf8"));
   return { abi: json.abi, bytecode: json.bytecode.object };
+}
+
+/** Deploys the vault with its PLONK adapters as constructor arguments (no setters). */
+async function deployVaultStack(deployer) {
+  const deploy = async (art, args = []) => {
+    const c = await new ContractFactory(art.abi, art.bytecode, deployer).deploy(...args);
+    await c.waitForDeployment();
+    return c;
+  };
+  const qusdc = await deploy(loadArtifact("MockQUSDC", "MockQUSDC.sol"));
+  const dcPlonk = await deploy(loadArtifact("DealClaimPlonkVerifier", "DealClaimPlonkVerifier.sol"));
+  const dcAdapter = await deploy(loadArtifact("ZKDealVerifierAdapter", "ZKDealVerifierAdapter.sol"), [
+    await dcPlonk.getAddress(),
+  ]);
+  const jsPlonk = await deploy(loadArtifact("JoinSplitPlonkVerifier", "JoinSplitPlonkVerifier.sol"));
+  const jsAdapter = await deploy(loadArtifact("JoinSplitVerifierAdapter", "JoinSplitVerifierAdapter.sol"), [
+    await jsPlonk.getAddress(),
+  ]);
+  const vault = await deploy(loadArtifact("ConfidentialDealVault", "ConfidentialDealVault.sol"), [
+    await qusdc.getAddress(),
+    await dcAdapter.getAddress(),
+    await jsAdapter.getAddress(),
+  ]);
+  return { qusdc, vault };
+}
+
+/**
+ * Proves with snarkjs PLONK, checks the proof off-chain, and returns the calldata the vault
+ * adapters expect: abi.encode(uint256[24]) (768 bytes) and bytes32 public inputs.
+ */
+async function provePlonk(name, input) {
+  const t0 = Date.now();
+  const { proof, publicSignals } = await snarkjs.plonk.fullProve(
+    input,
+    `${CIRCUITS_BUILD}/${name}_js/${name}.wasm`,
+    `${CIRCUITS_BUILD}/${name}_plonk.zkey`
+  );
+  const proveMs = Date.now() - t0;
+  const vk = JSON.parse(readFileSync(`${CIRCUITS_BUILD}/${name}_plonk_vk.json`, "utf8"));
+  if (!(await snarkjs.plonk.verify(vk, publicSignals, proof))) {
+    throw new Error(`${name}: off-chain PLONK verification failed`);
+  }
+  // snarkjs calldata is "[24 proof words][public signals]". Neither array has nested brackets.
+  const calldata = await snarkjs.plonk.exportSolidityCallData(proof, publicSignals);
+  const [proofWords, signalWords] = JSON.parse(`[${calldata.replace("][", "],[")}]`);
+  if (proofWords.length !== 24) throw new Error(`${name}: expected 24 proof words`);
+  const proofBytes = AbiCoder.defaultAbiCoder().encode(["uint256[24]"], [proofWords]);
+  // The SDK encoder must produce the same bytes as snarkjs calldata.
+  if (encodePlonkProof(proof, publicSignals).proof !== proofBytes) {
+    throw new Error(`${name}: SDK encodePlonkProof disagrees with snarkjs calldata`);
+  }
+  const publicInputs = signalWords.map((w) => toBeHex(BigInt(w), 32));
+  return { proofBytes, publicInputs, proveMs };
 }
 
 async function main() {
@@ -41,30 +105,23 @@ async function main() {
 
     const orig = new NonceManager(new Wallet(PK_ORIG, provider));
     const sup = new NonceManager(new Wallet(PK_SUP, provider));
+    const origAddr = await orig.getAddress();
     const supAddr = await sup.getAddress();
     const stealthAddr = Wallet.createRandom().address;
 
-    const mockArt = loadArtifact("MockQUSDC", "MockQUSDC.sol");
-    const vaultArt = loadArtifact("ConfidentialDealVault", "ConfidentialDealVault.sol");
-    const grothArt = loadArtifact("Groth16Verifier", "Groth16DealVerifier.sol");
-    const adapterArt = loadArtifact("ZKDealVerifierAdapter", "ZKDealVerifierAdapter.sol");
+    const { qusdc, vault } = await deployVaultStack(orig);
+    const vaultAddr = await vault.getAddress();
+    const qusdcAddr = await qusdc.getAddress();
+    console.log("1. Deployed MockQUSDC, DealClaimPlonkVerifier, JoinSplitPlonkVerifier, both adapters and ConfidentialDealVault (constructor wiring, no setters)");
 
-    const qusdc = await new ContractFactory(mockArt.abi, mockArt.bytecode, orig).deploy();
-    await qusdc.waitForDeployment();
-    const vault = await new ContractFactory(vaultArt.abi, vaultArt.bytecode, orig).deploy(await qusdc.getAddress());
-    await vault.waitForDeployment();
-    const groth = await new ContractFactory(grothArt.abi, grothArt.bytecode, orig).deploy();
-    await groth.waitForDeployment();
-    const adapter = await new ContractFactory(adapterArt.abi, adapterArt.bytecode, orig).deploy(await groth.getAddress());
-    await adapter.waitForDeployment();
-
-    await (await vault.setZKVerifier(await adapter.getAddress())).wait();
-    console.log("1. Deployed Groth16Verifier + ZKDealVerifierAdapter + ConfidentialDealVault");
+    // DealId = computeDealId(originator, salt). It is already below the BN254 field.
+    const dealSalt = randomDealSalt();
+    const dealId = computeDealId(origAddr, dealSalt);
 
     // Compute Poseidon commitment & nullifier matching deal_claim.circom
     const poseidon = await buildPoseidon();
     const F = poseidon.F;
-    const dealIdVal = 2026001n;
+    const dealIdVal = BigInt(dealId);
     const legIndexVal = 0n;
     const stealthVal = BigInt(stealthAddr);
     const amountVal = 10_000_000_000n; // 10,000 QUSDC (6 decimals)
@@ -74,56 +131,38 @@ async function main() {
     const commitmentBig = F.toObject(poseidon([dealIdVal, legIndexVal, stealthVal, amountVal, saltVal]));
     const nullifierBig = F.toObject(poseidon([commitmentBig, stealthSecretVal]));
 
-    const dealIdBytes = toBeHex(dealIdVal, 32);
     const commitmentBytes = toBeHex(commitmentBig, 32);
     const nullifierBytes = toBeHex(nullifierBig, 32);
     const dealRoot = toBeHex(999999n, 32);
     const expiresAt = Math.floor(Date.now() / 1000) + 86400;
 
-    await (await qusdc.mint(await orig.getAddress(), amountVal)).wait();
-    await (await qusdc.approve(await vault.getAddress(), amountVal)).wait();
+    await (await qusdc.mint(origAddr, amountVal)).wait();
+    await (await qusdc.approve(vaultAddr, amountVal)).wait();
     await (
-      await vault.createAndFundDeal(dealIdBytes, dealRoot, amountVal, expiresAt, [commitmentBytes], [1])
+      await vault.createAndFundDeal(dealId, dealSalt, dealRoot, amountVal, expiresAt, [commitmentBytes], [1])
     ).wait();
-    await (await vault.grantMandate(dealIdBytes, supAddr, 1n, amountVal, expiresAt)).wait();
-    await (await vault.connect(sup).approveLeg(dealIdBytes, 0)).wait();
-    console.log("2. Funded deal with Poseidon commitment & granted/approved mandate");
+    await (await vault.grantMandate(dealId, supAddr, 1n, amountVal, expiresAt)).wait();
+    const claimDigest = await vault.claimApprovalDigest(dealId, 0, commitmentBytes, nullifierBytes, stealthAddr, amountVal);
+    await (await vault.connect(sup).approveTransfer(dealId, 0, claimDigest)).wait();
+    console.log("2. Funded deal (dealId from computeDealId, dealSalt passed) with a Poseidon commitment and granted/approved mandate");
 
-    const t0 = Date.now();
-    const { proof, publicSignals } = await snarkjs.groth16.fullProve(
-      {
-        dealId: dealIdVal.toString(),
-        commitment: commitmentBig.toString(),
-        nullifier: nullifierBig.toString(),
-        amount: amountVal.toString(),
-        legIndex: legIndexVal.toString(),
-        stealthAddress: stealthVal.toString(),
-        salt: saltVal.toString(),
-        stealthSecret: stealthSecretVal.toString(),
-      },
-      "/home/ubuntu/qie/circuits/build/deal_claim_js/deal_claim.wasm",
-      "/home/ubuntu/qie/circuits/build/deal_claim_final.zkey"
-    );
-    console.log(`3. Generated real Groth16 ZK proof in ${Date.now() - t0} ms`);
+    const { proofBytes, publicInputs, proveMs } = await provePlonk("deal_claim", {
+      dealId: dealIdVal.toString(),
+      commitment: commitmentBig.toString(),
+      nullifier: nullifierBig.toString(),
+      amount: amountVal.toString(),
+      legIndex: legIndexVal.toString(),
+      stealthAddress: stealthVal.toString(),
+      salt: saltVal.toString(),
+      stealthSecret: stealthSecretVal.toString(),
+    });
+    console.log(`3. Generated and verified real PLONK deal-claim proof in ${proveMs} ms (${publicInputs.length} public inputs)`);
 
-    // Note: snarkjs swaps pi_b coordinates for Solidity pairing precompile
-    const pA = [BigInt(proof.pi_a[0]), BigInt(proof.pi_a[1])];
-    const pB = [
-      [BigInt(proof.pi_b[0][1]), BigInt(proof.pi_b[0][0])],
-      [BigInt(proof.pi_b[1][1]), BigInt(proof.pi_b[1][0])],
-    ];
-    const pC = [BigInt(proof.pi_c[0]), BigInt(proof.pi_c[1])];
-    const encodedProof = AbiCoder.defaultAbiCoder().encode(
-      ["uint256[2]", "uint256[2][2]", "uint256[2]"],
-      [pA, pB, pC]
-    );
-    const publicInputs = publicSignals.map((s) => toBeHex(BigInt(s), 32));
-
-    // Red-team: tampered amount in publicInputs must revert InvalidZKProof
+    // Red-team: tampered amount must revert InvalidZKProof
     let reverted = false;
     try {
       await vault.connect(sup).claimWithZKProof.staticCall(
-        dealIdBytes, 0, commitmentBytes, nullifierBytes, stealthAddr, amountVal + 1n, encodedProof, publicInputs
+        dealId, 0, commitmentBytes, nullifierBytes, stealthAddr, amountVal + 1n, proofBytes, publicInputs
       );
     } catch {
       reverted = true;
@@ -131,15 +170,15 @@ async function main() {
     if (!reverted) throw new Error("Tampered ZK claim should have reverted!");
     console.log("4. Red-team check passed: tampered ZK claim reverted");
 
-    const tx = await vault.connect(sup).claimWithZKProof(
-      dealIdBytes, 0, commitmentBytes, nullifierBytes, stealthAddr, amountVal, encodedProof, publicInputs
-    );
+    const tx = await vault
+      .connect(sup)
+      .claimWithZKProof(dealId, 0, commitmentBytes, nullifierBytes, stealthAddr, amountVal, proofBytes, publicInputs);
     const receipt = await tx.wait();
     const bal = await qusdc.balanceOf(stealthAddr);
     const spent = await vault.isNullifierSpent(nullifierBytes);
-    console.log(`5. On-chain Groth16 claimWithZKProof tx: ${receipt.hash}`);
+    console.log(`5. On-chain PLONK claimWithZKProof tx: ${receipt.hash}`);
     console.log(`   Stealth balance: ${bal} (10000.000000 QUSDC), Nullifier spent: ${spent}`);
-    console.log("\nGROTH16 ZK E2E COMPLETE: ALL STEPS VERIFIED.");
+    console.log("\nPLONK ZK E2E COMPLETE: ALL STEPS VERIFIED.");
   } finally {
     anvil.kill("SIGTERM");
   }

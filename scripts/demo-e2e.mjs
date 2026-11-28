@@ -1,5 +1,6 @@
 import { spawn, execSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { Wallet, NonceManager, JsonRpcProvider, Contract, randomBytes, hexlify } from "ethers";
 import { buildApp } from "../api/dist/app.js";
 
@@ -19,18 +20,23 @@ const ERC20_ABI = [
 ];
 
 const VAULT_ABI = [
-  "function createAndFundDeal(bytes32 dealId, bytes32 dealRoot, uint256 totalAmount, uint64 expiresAt, bytes32[] commitments, uint8[] legThresholds) external",
+  "function createAndFundDeal(bytes32 dealId, bytes32 dealSalt, bytes32 dealRoot, uint256 totalAmount, uint64 expiresAt, bytes32[] commitments, uint8[] legThresholds) external",
   "function grantMandate(bytes32 dealId, address actor, uint256 legMask, uint256 maxAmount, uint64 expiresAt) external",
-  "function approveLeg(bytes32 dealId, uint8 legIndex) external",
+  "function approveTransfer(bytes32 dealId, uint8 legIndex, bytes32 transferDigest) external",
+  "function claimApprovalDigest(bytes32 dealId, uint8 legIndex, bytes32 commitment, bytes32 nullifier, address stealthAddress, uint256 amount) external pure returns (bytes32)",
+  "function joinSplitApprovalDigest(bytes32 dealId, uint8 legIndex, bytes32 inCommitment, bytes32 inNullifier, bytes32[2] outCommitments, bytes[2] encryptedNotes) external pure returns (bytes32)",
+  "function getTransferApprovalCount(bytes32 dealId, uint8 legIndex, bytes32 transferDigest) external view returns (uint8)",
   "function claimToStealth(bytes32 dealId, uint8 legIndex, address stealthAddress, uint256 amount, bytes32 salt) external",
   "function claimToStealthBySig(bytes32 dealId, uint8 legIndex, address stealthAddress, uint256 amount, bytes32 salt, address actor, uint256 deadline, bytes signature) external",
   "function isNullifierSpent(bytes32 nullifier) external view returns (bool)",
 ];
 
-async function signHeaders(wallet, apiKey, method, url) {
+async function signHeaders(wallet, apiKey, method, url, bodyText = "") {
   const timestamp = Date.now().toString();
   const nonce = hexlify(randomBytes(8));
-  const msg = `QIE-DEAL-API:${method.toUpperCase()}:${url}:${timestamp}:${nonce}`;
+  // SPEC B: hash the exact body bytes that are sent ("" for no body).
+  const bodySha256 = createHash("sha256").update(bodyText, "utf8").digest("hex");
+  const msg = `QIE-DEAL-API:${method.toUpperCase()}:${url}:${timestamp}:${nonce}:${bodySha256}`;
   const signature = await wallet.signMessage(msg);
   return {
     "x-api-key": apiKey,
@@ -73,8 +79,14 @@ async function main() {
     const broadcast = JSON.parse(
       readFileSync("/home/ubuntu/qie/contracts/broadcast/DeployQIE.s.sol/1983/run-latest.json", "utf8")
     );
-    const mockTokenAddr = broadcast.transactions[0].contractAddress;
-    const vaultAddr = broadcast.transactions[1].contractAddress;
+    // DeployQIE creates several contracts. Look them up by name, not by position.
+    const createdByName = (name) => {
+      const tx = broadcast.transactions.find((t) => t.contractName === name && t.transactionType === "CREATE");
+      if (!tx) throw new Error(`DeployQIE did not create ${name}`);
+      return tx.contractAddress;
+    };
+    const mockTokenAddr = createdByName("MockQUSDC");
+    const vaultAddr = createdByName("ConfidentialDealVault");
     console.log(`   MockQUSDC: ${mockTokenAddr}`);
     console.log(`   ConfidentialDealVault: ${vaultAddr}`);
 
@@ -82,6 +94,8 @@ async function main() {
     const supWallet = new Wallet(PK_SUP, provider);
     const frtWallet = new Wallet(PK_FRT, provider);
     const outWallet = new Wallet(PK_OUT, provider);
+    // Operator verifier for QIE IDs: a separate key that holds no funds and sends no transactions (RT-B-001).
+    const verWallet = Wallet.createRandom();
 
     console.log("3. Starting Fastify Business API on ephemeral localhost port...");
     const app = await buildApp({
@@ -91,12 +105,33 @@ async function main() {
         sup_key: { actorAddress: supWallet.address, qieId: "supplier.qie" },
         frt_key: { actorAddress: frtWallet.address, qieId: "freight.qie" },
         out_key: { actorAddress: outWallet.address, qieId: "outsider.qie" },
+        ver_key: { actorAddress: verWallet.address, qieId: "verifier.qie" },
       },
+      verifierAddresses: [verWallet.address],
     });
     const address = await app.listen({ port: 0, host: "127.0.0.1" });
     const baseUrl = address;
     console.log(`   Listening on ${baseUrl}`);
     const expiresAt = Math.floor(Date.now() / 1000) + 86400;
+
+    // Payouts go only to operator-verified QIE IDs. Each business establishes its ID; the verifier key verifies it.
+    for (const [qieId, key, wallet, legalName, jurisdiction] of [
+      ["supplier.qie", "sup_key", supWallet, "Supplier Demo Ltd", "SG"],
+      ["freight.qie", "frt_key", frtWallet, "Freight Demo Ltd", "HK"],
+    ]) {
+      const body = JSON.stringify({ qieId, legalName, jurisdiction, spendingPubKey: wallet.signingKey.compressedPublicKey });
+      const est = await fetch(`${baseUrl}/api/orgs/establish`, {
+        method: "POST",
+        headers: await signHeaders(wallet, key, "POST", "/api/orgs/establish", body),
+        body,
+      });
+      if (est.status !== 201) throw new Error(`establish ${qieId} failed: HTTP ${est.status}`);
+      const verHeaders = await signHeaders(verWallet, "ver_key", "POST", `/api/qie-id/${qieId}/verify`);
+      delete verHeaders["content-type"]; // no body, so no JSON content type (the SDK does the same)
+      const ver = await fetch(`${baseUrl}/api/qie-id/${qieId}/verify`, { method: "POST", headers: verHeaders });
+      if (ver.status !== 200) throw new Error(`verify ${qieId} failed: HTTP ${ver.status}`);
+    }
+    console.log("   Established and operator-verified supplier.qie and freight.qie");
 
     console.log("4. Originator creates canonical Deal Sheet via POST /api/deals...");
     const createPayload = {
@@ -134,10 +169,11 @@ async function main() {
       ],
     };
 
+    const createBody = JSON.stringify(createPayload);
     const createRes = await fetch(`${baseUrl}/api/deals`, {
       method: "POST",
-      headers: await signHeaders(origWallet, "orig_key", "POST", "/api/deals"),
-      body: JSON.stringify(createPayload),
+      headers: await signHeaders(origWallet, "orig_key", "POST", "/api/deals", createBody),
+      body: createBody,
     });
     const deal = await createRes.json();
     console.log(`   Deal Created (HTTP ${createRes.status}): dealRoot=${deal.dealRoot}`);
@@ -150,6 +186,7 @@ async function main() {
     await (await tokenOrig.approve(vaultAddr, 15_000_000_000n)).wait();
     const fundTx = await vaultOrig.createAndFundDeal(
       deal.dealIdBytes32,
+      deal.dealSalt,
       deal.dealRoot,
       BigInt(deal.totalAmountBaseUnits),
       expiresAt,
@@ -173,10 +210,18 @@ async function main() {
     const supView = await supRes.json();
     console.log(`   Supplier GET /view -> HTTP ${supRes.status}, visible legs: ${supView.legs.length}, internalMargin: ${supView.legs[0].terms.internalMargin}`);
 
-    console.log("7. Supplier approves leg 0 & neutral relayer executes claimToStealthBySig on-chain...");
+    console.log("7. Supplier approves the claim digest for leg 0 & neutral relayer executes claimToStealthBySig on-chain...");
     const vaultSup = new Contract(vaultAddr, VAULT_ABI, new NonceManager(supWallet));
-    await (await vaultSup.approveLeg(deal.dealIdBytes32, 0)).wait();
     const env = supView.legs[0].stealthEnvelope;
+    const claimDigest = await vaultSup.claimApprovalDigest(
+      deal.dealIdBytes32,
+      0,
+      env.commitment,
+      env.nullifier,
+      env.stealthAddress,
+      BigInt(supView.legs[0].amountBaseUnits)
+    );
+    await (await vaultSup.approveTransfer(deal.dealIdBytes32, 0, claimDigest)).wait();
     const deadline = Math.floor(Date.now() / 1000) + 3600;
     const sig = await supWallet.signTypedData(
       { name: "ConfidentialDealVault", version: "1", chainId: 1983, verifyingContract: vaultAddr },
