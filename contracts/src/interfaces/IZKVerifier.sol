@@ -2,7 +2,7 @@
 pragma solidity ^0.8.24;
 
 /// @title IZKVerifier
-/// @notice Pluggable verifier interface for future Groth16/Noir hidden-amount external withdrawals.
+/// @notice Verifier interface for the PLONK deal-claim and JoinSplit circuits. Adapters decode proof bytes.
 interface IZKVerifier {
     function verifyProof(
         bytes calldata proof,

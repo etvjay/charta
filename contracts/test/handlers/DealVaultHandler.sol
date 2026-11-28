@@ -40,7 +40,9 @@ contract DealVaultHandler is Test {
     function fundDeal(uint256 actorSeed, uint256 amountSeed) external {
         address orig = actors[actorSeed % actors.length];
         uint256 amount = bound(amountSeed, 1 * 1e6, 50_000 * 1e6);
-        bytes32 dealId = keccak256(abi.encode("INV-DEAL", ++ghostNonce));
+        uint256 nonce = ++ghostNonce;
+        bytes32 dealSalt = keccak256(abi.encode("INV-DEAL-SALT", nonce));
+        bytes32 dealId = bytes32(uint256(keccak256(abi.encode(orig, dealSalt))) >> 3);
         bytes32 dealRoot = keccak256(abi.encode("ROOT", dealId));
         bytes32 salt = keccak256(abi.encode("SALT", ghostNonce));
         address stealth = makeAddr(string(abi.encodePacked("stealth", ghostNonce)));
@@ -53,7 +55,7 @@ contract DealVaultHandler is Test {
 
         vm.startPrank(orig);
         qusdc.approve(address(vault), amount);
-        vault.createAndFundDeal(dealId, dealRoot, amount, expiresAt, commitments, thresholds);
+        vault.createAndFundDeal(dealId, dealSalt, dealRoot, amount, expiresAt, commitments, thresholds);
         vm.stopPrank();
 
         dealIds.push(dealId);
@@ -75,8 +77,13 @@ contract DealVaultHandler is Test {
         vm.prank(d.originator);
         try vault.grantMandate(dealId, actor, 1, d.totalFunded, d.expiresAt) {} catch { return; }
 
+        // Approve the exact claim that claimToStealth will execute for this deal's note.
+        address stealth = dealStealth0[dealId];
+        uint256 amount = dealLegAmount0[dealId];
+        bytes32 c = keccak256(abi.encode(dealId, uint8(0), stealth, amount, dealSalt0[dealId]));
+        bytes32 digest = vault.claimApprovalDigest(dealId, 0, c, keccak256(abi.encode(c, stealth)), stealth, amount);
         vm.prank(actor);
-        try vault.approveLeg(dealId, 0) {} catch {}
+        try vault.approveTransfer(dealId, 0, digest) {} catch {}
     }
 
     function revokeMandate(uint256 dealSeed, uint256 actorSeed) external {

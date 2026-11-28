@@ -15,7 +15,7 @@ contract ConfidentialDealVaultInvariantTest is StdInvariant, Test {
 
     function setUp() public {
         qusdc = new MockQUSDC();
-        vault = new ConfidentialDealVault(address(qusdc));
+        vault = new ConfidentialDealVault(address(qusdc), address(0), address(0));
         handler = new DealVaultHandler(qusdc, vault);
         targetContract(address(handler));
     }
