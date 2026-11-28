@@ -105,7 +105,7 @@ export class ChartaClient {
     const bodySha256 = sha256(toUtf8Bytes(bodyText)).slice(2);
     const message = `QIE-DEAL-API:${method}:${pathWithQuery}:${timestamp}:${nonce}:${bodySha256}`;
     return {
-      "x-api-key": this.config.apiKey,
+      ...(this.config.apiKey ? { "x-api-key": this.config.apiKey } : {}),
       "x-wallet-address": await this.config.signer.getAddress(),
       "x-wallet-signature": await this.config.signer.signMessage(message),
       "x-auth-timestamp": timestamp,

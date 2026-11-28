@@ -77,6 +77,9 @@ async function defaultConnectWallet(): Promise<Signer> {
 const defaultMakeClient: NonNullable<SessionProviderProps["makeClient"]> = (config) => new ChartaClient(config);
 const defaultChainOps: ChainOps = { fundDeal, approveTransfer, grantMandate, signClaim };
 
+/** Set VITE_API_URL at build time to point the app at a hosted API. */
+const DEFAULT_API_URL = (import.meta.env.VITE_API_URL as string | undefined) || "http://localhost:8080";
+
 const SessionContext = createContext<Session | null>(null);
 
 /** Everything lives in memory. Nothing here is written to storage, so a reload clears the API key and wallet link. */
@@ -88,7 +91,7 @@ export function SessionProvider({
   now = Date.now,
   initial,
 }: SessionProviderProps) {
-  const [baseUrl, setBaseUrl] = useState(initial?.baseUrl ?? "http://localhost:8080");
+  const [baseUrl, setBaseUrl] = useState(initial?.baseUrl ?? DEFAULT_API_URL);
   const [apiKey, setApiKey] = useState(initial?.apiKey ?? "");
   const [network, setNetwork] = useState<NetworkKey>("testnet");
   const [chain, setChain] = useState<ChainConfig>(NETWORKS.testnet);
@@ -158,7 +161,7 @@ export function SessionProvider({
       signer,
       address,
       connect,
-      connected: Boolean(signer && apiKey && baseUrl.trim()),
+      connected: Boolean(signer && baseUrl.trim()),
       client,
       chainOps,
       now,

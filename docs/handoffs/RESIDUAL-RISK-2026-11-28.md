@@ -54,3 +54,8 @@ Status: local commits only; nothing pushed. This record lists what remains open 
 6. **QIEDEX network errors.** Currently return 503. Confirm.
 7. **Refused verify attempts.** They are not audited. Decide whether to log them. This is a small change that needs tests.
 8. **x402.** Decided on 2026-11-28: keep it off for launch. The shipped server does not enable it, so `/api/x402/deals` returns 503.
+
+
+## Wallet-only authentication (opt-in)
+
+With `ALLOW_WALLET_ONLY_AUTH=true`, a request with no `x-api-key` header is accepted when the wallet signature over the request is valid. The caller becomes a limited OPERATOR with the synthetic QIE ID `wallet:<address>`. It cannot issue API keys, register webhooks, or verify QIE IDs, and it never counts as a verified QIE ID for KYC-gated deals. Any wallet can therefore create deals and use the relayer, limited only by the per-IP and per-wallet rate limits. A key that is sent is always checked, with no fallback. Keep this off for any deployment that must restrict who can create deals.

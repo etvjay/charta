@@ -27,6 +27,15 @@ describe("ChartaClient", () => {
     expect(init!.body).toBeUndefined();
   });
 
+  it("sends no API key header when none is set, so wallet-only login works", async () => {
+    const fetchFn = stubFetch(200, view);
+    const client = new ChartaClient({ baseUrl: "http://api.test", apiKey: "", signer: wallet, fetchFn });
+    await client.getView("d1");
+    const h = fetchFn.mock.calls[0][1]!.headers as Record<string, string>;
+    expect("x-api-key" in h).toBe(false);
+    expect(h["x-wallet-signature"]).toBeTruthy();
+  });
+
   it("uses a fresh nonce per request", async () => {
     const fetchFn = stubFetch(200, view);
     const client = new ChartaClient({ baseUrl: "http://api.test", apiKey: "k", signer: wallet, fetchFn });

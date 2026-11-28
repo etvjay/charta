@@ -74,9 +74,9 @@ describe("settings page", () => {
     const user = userEvent.setup();
     const spy = vi.spyOn(Storage.prototype, "setItem");
     mount("/app/settings", { connected: false });
-    await user.type(screen.getByLabelText("API key"), "secret-key");
+    await user.type(screen.getByLabelText("API key (optional)"), "secret-key");
     expect(spy).not.toHaveBeenCalled();
-    expect(screen.getByLabelText("API key")).toHaveAttribute("type", "password");
+    expect(screen.getByLabelText("API key (optional)")).toHaveAttribute("type", "password");
     spy.mockRestore();
   });
 });
@@ -104,10 +104,10 @@ describe("top bar", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("QIE Wallet not found");
   });
 
-  it("asks for the API key once the wallet is connected", () => {
+  it("needs no API key once the wallet is connected", async () => {
     mount("/app", { noKey: true });
-    expect(screen.getByRole("heading", { name: "Add your API key" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Open settings" })).toHaveAttribute("href", "/app/settings");
+    expect(screen.queryByRole("heading", { name: "Add your API key" })).not.toBeInTheDocument();
+    expect(await screen.findByLabelText("Deal ID")).toBeInTheDocument();
   });
 
   it("has only in-app navigation", () => {
@@ -115,7 +115,7 @@ describe("top bar", () => {
     const nav = screen.getByRole("navigation", { name: "App" });
     expect(within(nav).getByRole("link", { name: "Deals" })).toHaveAttribute("href", "/app");
     expect(within(nav).getByRole("link", { name: "New deal" })).toHaveAttribute("href", "/app/deals/new");
-    expect(within(nav).getByRole("link", { name: "Settings" })).toHaveAttribute("href", "/app/settings");
+    expect(screen.getByRole("link", { name: "Advanced settings" })).toHaveAttribute("href", "/app/settings");
     expect(screen.queryByRole("navigation", { name: "Primary" })).not.toBeInTheDocument();
   });
 

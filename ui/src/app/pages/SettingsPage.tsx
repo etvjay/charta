@@ -8,8 +8,8 @@ export function SettingsPage() {
     <section>
       <h1>Settings</h1>
       <p className="app-note">
-        The API needs two things on each request: an API key your operator issued, and a signature from your wallet. The key stays in this
-        page's memory. It is not saved, and a reload clears it.
+        You do not need anything here to use the app: your wallet signature is enough when the API allows wallet-only access. Only add an
+        API key if your operator issued you one. The key stays in this page's memory. It is not saved, and a reload clears it.
       </p>
 
       <form className="app-form" onSubmit={(e) => e.preventDefault()}>
@@ -20,7 +20,7 @@ export function SettingsPage() {
             <input value={s.baseUrl} onChange={(e) => s.setBaseUrl(e.target.value)} inputMode="url" autoComplete="off" />
           </label>
           <label>
-            API key
+            API key (optional)
             <input type="password" value={s.apiKey} onChange={(e) => s.setApiKey(e.target.value)} autoComplete="off" />
           </label>
         </fieldset>

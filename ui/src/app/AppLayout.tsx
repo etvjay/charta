@@ -30,11 +30,7 @@ export function AppLayout() {
     }
   }
 
-  let gate: "wallet" | "key" | null = null;
-  if (!onSettings) {
-    if (!session.signer) gate = "wallet";
-    else if (!session.apiKey || !session.baseUrl.trim()) gate = "key";
-  }
+  const gate: "wallet" | null = !onSettings && !session.signer ? "wallet" : null;
 
   return (
     <div className="app-frame">
@@ -48,7 +44,6 @@ export function AppLayout() {
             Deals
           </NavLink>
           <NavLink to="/app/deals/new">New deal</NavLink>
-          <NavLink to="/app/settings">Settings</NavLink>
         </nav>
         <div className="app-top-right">
           <div role="group" aria-label="Choose network" className="app-seg">
@@ -100,16 +95,10 @@ export function AppLayout() {
             <p className="app-note">Use the button at the top right. The wallet signs every request to the API, and it never leaves your browser.</p>
           </section>
         )}
-        {gate === "key" && (
-          <section className="app-gate">
-            <h1>Add your API key</h1>
-            <p className="app-note">The API needs the key your operator issued, and your wallet signature, on every request.</p>
-            <Link className="btn btn-dark" to="/app/settings">
-              Open settings
-            </Link>
-          </section>
-        )}
         {!gate && <Outlet />}
+        <p className="app-side-note">
+          <Link to="/app/settings">Advanced settings</Link>
+        </p>
       </main>
     </div>
   );
