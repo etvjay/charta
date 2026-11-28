@@ -204,6 +204,265 @@ pre,
   cursor: pointer;
 }
 
+.hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+  padding: 72px 24px 56px;
+  text-align: center;
+}
+
+.hero h1 {
+  max-width: 760px;
+  margin: 0;
+  font-size: clamp(40px, 7vw, 72px);
+  font-weight: 300;
+}
+
+.hero-sub {
+  max-width: 520px;
+  margin: 0;
+  color: var(--muted);
+}
+
+.role-picker {
+  width: 100%;
+  max-width: 560px;
+  display: grid;
+  gap: 16px;
+  margin-top: 8px;
+}
+
+.role-radios {
+  display: inline-flex;
+  justify-self: center;
+  padding: 4px;
+  gap: 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--bg);
+}
+
+.role-radio {
+  font: inherit;
+  font-size: 14px;
+  padding: 8px 18px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition:
+    background-color var(--dur) var(--ease),
+    color var(--dur) var(--ease);
+}
+
+.role-radio.selected {
+  background: var(--ink);
+  color: #fff;
+}
+
+.role-card {
+  padding: 20px;
+  border-radius: var(--radius-card);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  box-shadow: 0 12px 40px rgba(17, 17, 17, 0.08);
+  text-align: left;
+  animation: card-in calc(var(--dur) * 2) var(--ease);
+}
+
+@keyframes card-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+.role-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.role-card-amount {
+  margin: 12px 0 16px;
+  font-size: 28px;
+  font-weight: 500;
+}
+
+.role-card-cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+.role-card h4 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.role-card ul {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 14px;
+}
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 16px;
+  padding: 32px 24px;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.stat {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.stat-value {
+  font-size: clamp(32px, 5vw, 48px);
+  font-weight: 400;
+  letter-spacing: -0.03em;
+}
+
+.stat-label {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+
+.bento-section,
+.how,
+.public-callout,
+.dev-strip {
+  padding: 56px 24px;
+}
+
+.bento-head {
+  display: grid;
+  gap: 12px;
+  max-width: 520px;
+  margin-bottom: 32px;
+}
+
+.bento-head h2,
+.how h2,
+.public-callout h2,
+.dev-strip h2 {
+  margin: 0;
+  font-size: clamp(28px, 4vw, 40px);
+  font-weight: 300;
+}
+
+.label {
+  font-size: 13px;
+  color: var(--accent);
+}
+
+.bento {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 16px;
+}
+
+.bento .card h3 {
+  margin: 0 0 8px;
+  font-size: 20px;
+}
+
+.bento .card p,
+.public-callout p,
+.dev-strip p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.steps {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 24px;
+  margin: 24px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.steps li {
+  display: grid;
+  gap: 6px;
+}
+
+.step-n {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--soft);
+  font-size: 13px;
+}
+
+.steps p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.public-callout {
+  display: grid;
+  gap: 12px;
+  background: var(--soft);
+}
+
+.dev-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+}
+
+.dev-strip code {
+  display: inline-block;
+  margin-top: 12px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  background: var(--soft);
+  font-size: 13px;
+}
+
+.dev-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+@media (max-width: 720px) {
+  .stats {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .bento,
+  .steps,
+  .role-card-cols {
+    grid-template-columns: 1fr;
+  }
+  .hero {
+    padding: 48px 16px 40px;
+  }
+}
+
 .footer {
   margin-top: 16px;
   border-radius: 28px;

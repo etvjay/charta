@@ -2,6 +2,7 @@ import type { RouteObject } from "react-router-dom";
 import { Link } from "react-router-dom";
 import { Layout } from "./components/Layout";
 import { AppSoon } from "./pages/AppSoon";
+import { Landing } from "./pages/Landing";
 
 function NotFound() {
   return (
@@ -10,14 +11,6 @@ function NotFound() {
       <p>
         <Link to="/">Back to the site</Link> or <Link to="/docs">open the docs</Link>.
       </p>
-    </main>
-  );
-}
-
-function LandingPlaceholder() {
-  return (
-    <main className="container">
-      <h1>One deal. A different view for every party.</h1>
     </main>
   );
 }
@@ -34,7 +27,7 @@ export const routes: RouteObject[] = [
   {
     element: <Layout />,
     children: [
-      { path: "/", element: <LandingPlaceholder /> },
+      { path: "/", element: <Landing /> },
       { path: "/app", element: <AppSoon /> },
       { path: "/docs", element: <DocsPlaceholder /> },
       { path: "/docs/*", element: <DocsPlaceholder /> },
