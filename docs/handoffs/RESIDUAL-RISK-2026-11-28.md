@@ -59,3 +59,8 @@ Status: local commits only; nothing pushed. This record lists what remains open 
 ## Wallet-only authentication (opt-in)
 
 With `ALLOW_WALLET_ONLY_AUTH=true`, a request with no `x-api-key` header is accepted when the wallet signature over the request is valid. The caller becomes a limited OPERATOR with the synthetic QIE ID `wallet:<address>`. It cannot issue API keys, register webhooks, or verify QIE IDs, and it never counts as a verified QIE ID for KYC-gated deals. Any wallet can therefore create deals and use the relayer, limited only by the per-IP and per-wallet rate limits. A key that is sent is always checked, with no fallback. Keep this off for any deployment that must restrict who can create deals.
+
+
+## Confidential transfers page
+
+The page proves in the browser and sends `transferConfidentialNoteWithZKProof` from the deal creator's wallet, who must hold a mandate on the leg (the page grants one to the creator). Limits: (1) the deal total is public at funding; (2) only the creator can move notes; (3) the sender chooses the recipient note's spend secret and delivers it inside the encrypted note, so the sender can also spend it until a re-split; (4) notes exist only in page memory and in the on-chain encrypted events, so a lost note key means unreadable notes; (5) the note key comes from a wallet signature and assumes the wallet signs deterministically; (6) withdrawing a note to tokens (claim proof) is not in the page. Verified on a local chain with a real proof checked by the deployed PLONK verifier; not run on testnet or mainnet.
