@@ -12,6 +12,9 @@ function setWidth(px: number) {
   Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: px });
 }
 
+import { Layout } from "./Layout";
+import { MemoryRouter as MR, Route, Routes } from "react-router-dom";
+
 describe("shell", () => {
   it("footer has no email input", () => {
     const { container } = inRouter(<Footer />);
@@ -22,11 +25,6 @@ describe("shell", () => {
   it("footer shows the build-from-source command", () => {
     inRouter(<Footer />);
     expect(screen.getByText("cd sdk && npm install && npm run build")).toBeInTheDocument();
-  });
-
-  it("footer wordmark reads Charta", () => {
-    inRouter(<Footer />);
-    expect(screen.getByTestId("wordmark")).toHaveTextContent("Charta");
   });
 
   it("nav shows a menu button below 720px", () => {
@@ -45,5 +43,18 @@ describe("shell", () => {
     setWidth(1280);
     inRouter(<NavBar />);
     expect(screen.getByRole("link", { name: "Docs" })).toHaveAttribute("href", "/docs");
+  });
+
+  it.each([["/", true], ["/app", false], ["/app/deals/new", false], ["/docs/quickstart", false]])("footer on %s: %s", (path, shown) => {
+    render(
+      <MR initialEntries={[path]}>
+        <Routes>
+          <Route element={<Layout />}>
+            <Route path="*" element={<p>page</p>} />
+          </Route>
+        </Routes>
+      </MR>
+    );
+    expect(Boolean(document.querySelector("footer"))).toBe(shown);
   });
 });

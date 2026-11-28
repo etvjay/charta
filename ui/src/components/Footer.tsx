@@ -1,7 +1,5 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { Button } from "./Button";
-import { Logo } from "./Logo";
 
 const INSTALL = "cd sdk && npm install && npm run build";
 
@@ -72,22 +70,7 @@ function CopyInstall() {
 export function Footer() {
   return (
     <footer className="footer">
-      <section className="footer-band">
-        <h2>One deal. Every party sees only their part.</h2>
-        <p>Scoped deal views, per-transfer approvals, and stealth payouts on QIE.</p>
-        <div className="footer-band-actions">
-          <Button variant="light" href="/app">
-            Open app
-          </Button>
-          <Button variant="outline" href="/docs">
-            Read the docs
-          </Button>
-        </div>
-      </section>
       <section className="footer-body">
-        <div className="footer-logo" aria-hidden="true">
-          <Logo size={28} />
-        </div>
         <div className="footer-grid">
           {COLUMNS.map((c) => (
             <div key={c.title}>
@@ -112,9 +95,6 @@ export function Footer() {
         <div className="footer-legal">
           <span>© 2026 Charta contributors. MIT license.</span>
           <span>Live on QIE Mainnet 1990 and Testnet 1983.</span>
-        </div>
-        <div className="footer-wordmark" aria-hidden="true">
-          <span data-testid="wordmark">Charta</span>
         </div>
       </section>
     </footer>
