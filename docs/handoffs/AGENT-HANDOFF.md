@@ -45,20 +45,20 @@
 - **Verification:** `cd /home/ubuntu/qie/contracts && forge test` (default profile) -> **73/73 passing**: ApprovalBinding 12, ConfidentialDealVault 14, Hardening 14, PlonkVerifiers 14, RedTeamFixes 16 (70 unit), and invariants 3 (`invariant_ValueConservation`, `invariant_NullifierNeverDoubleSpent`, `invariant_RevokedMandateNeverSettles`). `forge build --sizes`: ConfidentialDealVault runtime 12,614 bytes (limit 24,576); DealClaimPlonkVerifier 6,910; JoinSplitPlonkVerifier 7,140. No `PUSH0` in any of the three.
 
 ### B. Live QIE Testnet (`1983`) Deployment & Proofs
-- **Current deployment (2026-11-28 redeploy).** Full record: [`TESTNET-1983-REDEPLOY-2026-11-28.md`](TESTNET-1983-REDEPLOY-2026-11-28.md).
-  - `ConfidentialDealVault`: `0xF72c9FaFabb8874269040FBb59b69FA685Eca365`
-  - `MockQUSDC` (6 decimals): `0xc20bf12dE2FfcAa6599937051F7e345C6C8f293b`
-  - `DealClaimPlonkVerifier`: `0xbC10F50a43af72c5e3742c104bbD2dbC15c3f5a0`; `ZKDealVerifierAdapter`: `0xD5F4257b0be431433a9663e373E46adA2379da69`
-  - `JoinSplitPlonkVerifier`: `0xC06C2b507E14748601567160F3512CFDFcb74e5E`; `JoinSplitVerifierAdapter`: `0xD0fB4a333aD37E77C555AAe215bf6f5AcB929769`
-  - Blockscout verification of this deployment: **pending**. Approved 2026-11-28. Attempts were rejected because the explorer had not indexed the deployment block (`10027510`), so nothing was published.
-- **Live flows, all four passing on this deployment (exit 0):**
-  - Rehearsal (`api/scripts/testnet-rehearsal.ts`): fund `0x497527b032677ca1be9668beccca011961d6e5c905ece1a8ba7f7c06d91dd8f2`; relayed stealth claim `0xaf8e8d2be6fdf0012aa4acf0375414f38a4eb5dc7b27bf48f4db1e39325e7333`; the API JoinSplit relay returns HTTP 409 for the API deal.
-  - Five-wallet business flow (`api/scripts/business-flow-import-export.ts`): fund `0x2344b6fbca9c13a06caa62fc766427bda47cbc7d3c2aa1941a66d3441ee7a5d5`; leg 0 and leg 1 settled by stealth claims (`0x39fc2242f7870ad6b78bef13902e4b7c9ca57a298f94bdd8bc93e60eec559d4f`, `0x39f42f3486f14a684f538ec3ff73761f3633043cbf529e653cc4431cdee128a2`); auditor dossier `PARTIALLY_SETTLED` (leg 2 open).
-  - `scripts/testnet-e2e.mjs`: relayed claim `0xa75331b510bdb5c40bdff24fcc94b2acef59c5e84dec0bae3be95a0338037455`; PLONK ZK claim `0xc9bd73b194fc39d63cb82a89cf15c207308608f141ac5c12030597914333013d`.
-  - `scripts/testnet-joinsplit-e2e.mjs`: JoinSplit `0xda826021fe3280207acc6324ea1b6464b80db749875efdd4f46a4c46e036fb38` (0 ERC-20 `Transfer` logs; the subcontractor decrypts 6,000.000000 QUSDC).
+- **Current deployment (second 2026-11-28 redeploy).** Full record: [`TESTNET-1983-REDEPLOY-2026-11-28-2.md`](TESTNET-1983-REDEPLOY-2026-11-28-2.md). The first 2026-11-28 deployment is superseded (see below).
+  - `ConfidentialDealVault`: `0x8514bCb1c32D9C62877079eA18Ef864a9aAB0b0b`
+  - `MockQUSDC` (6 decimals): `0x4f84A35FdeF6DAEcCEF69FE6854B3281FE28EE5e`
+  - `DealClaimPlonkVerifier`: `0xce76b666A5D823C4AA317fbe389Ed0959D585452`; `ZKDealVerifierAdapter`: `0x1626Bf99Be5163864fFEB002ef856E0b7b39b9F6`
+  - `JoinSplitPlonkVerifier`: `0x1e7e99e8c1baf6B3c826d2fCA9e7b0dAd09e31a7`; `JoinSplitVerifierAdapter`: `0x0502947102a99Ce534410C9C46E4F9dc3AE2d654`
+  - Blockscout verification: **pending**. Approved 2026-11-28. The explorer does not yet index the creation blocks (`10029418`, `10029419`), and it returns `is_contract: false` for all six addresses, so nothing is published.
+- **Live flows on this deployment, all four passing (exit 0):**
+  - Rehearsal (`api/scripts/testnet-rehearsal.ts`): fund `0x5bfeedb6c70e76c190939190413dd0dbe494acff305c6d8c63f8eed7d750c32f`; relayed stealth claim `0xfd33488bf8e55d60f9469a01b1f0243437b7a7c6701a354e6afb6a0cb220961d`; the API JoinSplit relay returns HTTP 409 for the API deal.
+  - Five-wallet business flow (`api/scripts/business-flow-import-export.ts`): fund `0xac89b4ae9186b3db605262de9d19698bde89ae55927b560a86a5fa4ef4b6ea99`; leg 0 and leg 1 settled by stealth claims (`0x763ff7d47dc8519e988a44c187c4ea21abff72a6b7f05b466467c2959cc510b9`, `0x8f4ff65b23a9dcb6b40e4a0f4f143c3682a193e13128e222c84c5520cd1402ae`); auditor dossier `PARTIALLY_SETTLED` (leg 2 open).
+  - `scripts/testnet-e2e.mjs`: relayed claim `0xcc01e909ff3baaafab9202672a0832264fe3b1a128a790f86a7f24d9863d7433`; PLONK ZK claim `0xd19101e0e7c6c05c997296f263ff988cfb8ef8563b96ffb5d2f6475ea7af4769`.
+  - `scripts/testnet-joinsplit-e2e.mjs`: JoinSplit `0x0a7b38157281b6e689b2fe71f58c24642ad982c0c3e702a56646959e4bbd4412` (0 ERC-20 `Transfer` logs; the subcontractor decrypts 6,000.000000 QUSDC).
   - Cross-party isolation: `freight.qie` reading the leg 0 receipt returns HTTP 403; an outsider `GET /api/deals/:id/view` returns HTTP 404.
-- **Deployer:** `0xfE12519c292C6Cdb7b9f22E49987e82B5CCb1303`, keystore `/home/ubuntu/.foundry/keystores/qie-deployer`, password file `/home/ubuntu/.foundry/.qie-deployer-pass` (never printed or committed). Balance: 1.596 QIE on 1983; **0 QIE on 1990** (checked 2026-11-28).
-- **Superseded (do not use):** the 2026-11-26 redeploy (vault `0x7D98B5AC2C8E7aFeE66A73034F64a2Eb85EEFcd8`, MockQUSDC `0x4eB9Ad93f84Fd37f75D2dEf3b3C7B64192978A09`) and the first deployment (vault `0xcF3b8e9B837D4dDb49eBC0f5aFD2597f0a4f5097`). Their records are kept as history.
+- **Deployer:** `0xfE12519c292C6Cdb7b9f22E49987e82B5CCb1303`, keystore `/home/ubuntu/.foundry/keystores/qie-deployer`, password file `/home/ubuntu/.foundry/.qie-deployer-pass` (never printed or committed). Balance: 1.444 QIE on 1983 after the second redeploy and its flows; **0 QIE on 1990** (checked 2026-11-28).
+- **Superseded (do not use):** the first 2026-11-28 deployment (vault `0xF72c9FaFabb8874269040FBb59b69FA685Eca365`), the 2026-11-26 redeploy (vault `0x7D98B5AC2C8E7aFeE66A73034F64a2Eb85EEFcd8`, MockQUSDC `0x4eB9Ad93f84Fd37f75D2dEf3b3C7B64192978A09`) and the first deployment (vault `0xcF3b8e9B837D4dDb49eBC0f5aFD2597f0a4f5097`). Their records are kept as history.
 
 ### C. Business & Compliance API (`api/`)
 - **Runtime:** Fastify + TypeScript + Node 24 built-in `node:sqlite` (`DatabaseSync` via `createRequire` — note: `better-sqlite3` was removed because it crashed Vitest workers). PostgreSQL is used when `DATABASE_URL` is set (`pg.Pool` in `api/src/db/client.ts`, schema migrations in `api/src/db/migrations.ts`).
@@ -94,7 +94,7 @@
 
 2. **Hackathon Submission Pack (`README.md` + Demo Script):**
    - Update `README.md` with:
-     - Live Mainnet (`1990`) & Testnet (`1983`) verified contract addresses and explorer links. The `1983` redeploy is not yet verified on Blockscout. It was approved on 2026-11-28, and the attempts were blocked by explorer indexing.
+     - Live Mainnet (`1990`) & Testnet (`1983`) verified contract addresses and explorer links. The second `1983` redeploy (2026-11-28) is not yet verified on Blockscout. The explorer does not yet index its creation blocks.
      - Side-by-side 5-wallet Import/Export showcase (`acme.qie`, `supplier.qie`, `freight.qie`, `qa.qie`, `auditor.qie`) and the 3-step vault privacy model.
      - Reproducible 3-minute judge demo script (`api/scripts/business-flow-import-export.ts`, `charta-sdk`, `/docs`, `@charta/mcp-server`).
 

@@ -1,6 +1,6 @@
 # Residual Risks and Open Decisions, 2026-11-28
 
-Status: local commits only; nothing pushed. This record lists what remains open after the 2026-11-28 security hardening, trusted-setup, Postgres, and Testnet 1983 redeploy work. Read it with [`AGENT-HANDOFF.md`](AGENT-HANDOFF.md), [`TESTNET-1983-REDEPLOY-2026-11-28.md`](TESTNET-1983-REDEPLOY-2026-11-28.md), and [`docs/superpowers/plans/2026-11-28-security-hardening.md`](../superpowers/plans/2026-11-28-security-hardening.md).
+Status: local commits only; nothing pushed. This record lists what remains open after the 2026-11-28 security hardening, trusted-setup, Postgres, and Testnet 1983 redeploy work. Read it with [`AGENT-HANDOFF.md`](AGENT-HANDOFF.md), [`TESTNET-1983-REDEPLOY-2026-11-28-2.md`](TESTNET-1983-REDEPLOY-2026-11-28-2.md), and [`docs/superpowers/plans/2026-11-28-security-hardening.md`](../superpowers/plans/2026-11-28-security-hardening.md).
 
 *Accepted* items are design limits that are disclosed, not fixed. *Deferred* items are planned work that is not in this release. The limits that users see are listed in [`README.md`](../../README.md) under "Known limits"; this record does not repeat them.
 
@@ -36,9 +36,9 @@ Status: local commits only; nothing pushed. This record lists what remains open 
   - `dist/` must be rebuilt after pulling.
 
 ## 4. Testnet and operations
-- **Blockscout.** The 2026-11-28 redeploy is not verified on Blockscout, and no sources are published. The user approved verification on 2026-11-28, but the explorer had not indexed the deployment block (`10027510`) when it was tried. Retry once that block is indexed.
+- **Blockscout.** The second 2026-11-28 redeploy is not verified on Blockscout, and no sources are published. The user approved verification on 2026-11-28. The explorer does not yet index its creation blocks (`10029418`, `10029419`), and it also lacks the first deployment's block (`10027510`). Retry once the explorer indexes them.
 - **Live script timing.** The API applies only blocks at least `CHAIN_CONFIRMATIONS` deep (default 12). The TypeScript rehearsals in `api/scripts/` wait for that depth. `scripts/testnet-e2e.mjs` and `scripts/testnet-joinsplit-e2e.mjs` do not, so a read right after a funding transaction can miss it. Both passed live on 2026-11-28.
-- **Superseded deployments.** Data on the 2026-11-26 deployments does not carry over. Re-verify any payout recorded there against the current vault.
+- **Superseded deployments.** Data on the 2026-11-26 deployments and on the first 2026-11-28 deployment does not carry over. Re-verify any payout recorded there against the current vault.
 - **Mainnet `1990`.** Not deployed. The deployer held 0 QIE at the 2026-11-28 check. No mainnet transaction is planned until the user approves a funded plan.
 - **Demo UI (`ui/`).** Static mock data. It does not call the API or the vault. Its only chain access is the browser wallet. It still shows M-of-N wording and has not been updated for per-transfer approvals. It is off limits under the "do not touch ui" rule.
 - **Not addressed in this work:** Dockerfile and CI configuration (the repo has neither), and hosting of the live demo.
@@ -47,7 +47,7 @@ Status: local commits only; nothing pushed. This record lists what remains open 
 
 ## 5. Open decisions
 1. **Mainnet funding.** The deployer needs QIE on `1990` before any mainnet deployment. Ask before any mainnet transaction.
-2. **Blockscout verification of the 1983 redeploy.** Approved on 2026-11-28. Blocked until the explorer indexes the deployment block (`10027510`).
+2. **Blockscout verification of the 1983 redeploy.** Approved on 2026-11-28. Blocked until the explorer indexes the creation blocks (`10029418`, `10029419`).
 3. **Owner-held secret for spends.** Needs new circuits. Deferred until after the deadline.
 4. **Poseidon commitments for API legs.** Would let the JoinSplit relay work for API-created deals. Not started.
 5. **JoinSplit relay for API-created deals.** Off (409). This is the current policy; confirm it.

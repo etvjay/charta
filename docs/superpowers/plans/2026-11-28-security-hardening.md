@@ -48,13 +48,13 @@ Workstreams:
 - D. SDK, MCP, scripts: done. SDK 18/18 and MCP 5/5, with typecheck and build exit 0. Live scripts updated and run on Testnet 1983.
 - E. Leakage: the profile is in README.md and PRODUCT.md ("What is public"). The log-scan test over a full lifecycle is in the API suite and passes.
 - F. Hygiene: LICENSE is MIT. The two generated PLONK verifiers are GPL-3.0 (SPDX headers kept). The `ws` override is applied. `npm audit --omit=dev --audit-level=moderate` on `api/` reports 15 low advisories, all in the ethers v5 chain, and none at moderate or higher. `api/node_modules` is untracked in the hygiene commit.
-- G. Integration: Testnet 1983 redeployed on 2026-11-28, and the four live flows pass. Blockscout verification of the redeploy: approved 2026-11-28, blocked until the explorer indexes the deployment block (`10027510`). Mainnet 1990: blocked.
+- G. Integration: Testnet 1983 redeployed on 2026-11-28 (second redeploy), and the four live flows pass on it. Blockscout verification: approved 2026-11-28, blocked until the explorer indexes the creation blocks (`10029418`, `10029419`). Mainnet 1990: blocked.
 
 Trusted setup: PLONK keys come from the public PSE Perpetual Powers of Tau (`ppot_0080_15.ptau`, sha256 `4a8eb5a7...c272f3d`). snarkjs transcript verification passed (`Powers of Tau Ok!`, exit 0).
 
 Open items:
 1. Mainnet 1990 deployment and Blockscout verification: blocked until the deployer holds QIE on 1990.
-2. Blockscout verification of the 1983 redeploy: approved 2026-11-28, blocked until the explorer indexes the deployment block (`10027510`).
+2. Blockscout verification of the 1983 redeploy: approved 2026-11-28, blocked until the explorer indexes the creation blocks (`10029418`, `10029419`).
 3. `ui/` is not updated. It still shows M-of-N wording, uses static mock data, and does not call the API or the vault. It is off limits under the "do not touch ui" rule.
 4. Residual risks and open decisions: `docs/handoffs/RESIDUAL-RISK-2026-11-28.md`.
 5. Per-finding red-green evidence is not recorded in this document. The regression tests are in `api/test` and `contracts/test`.

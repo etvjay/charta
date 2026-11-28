@@ -112,11 +112,11 @@ forge verify-contract <VAULT_ADDR> src/ConfidentialDealVault.sol:ConfidentialDea
 - Production audit: after the `ws` override, there are no high or moderate findings. 15 low-severity advisories remain in the ethers v5 dependency chain.
 
 ## Testnet (`1983`) Deployment
-Deployed 2026-11-28 from [`contracts/script/DeployQIE.s.sol`](contracts/script/DeployQIE.s.sol) with the PLONK verifiers. Pass the vault and token below as `CHARTA_VAULT_ADDRESS` and `CHARTA_QUSDC_ADDRESS`.
-- `MockQUSDC` (testnet only, 6 dec): `0xc20bf12dE2FfcAa6599937051F7e345C6C8f293b`
-- `ConfidentialDealVault`: `0xF72c9FaFabb8874269040FBb59b69FA685Eca365`
-- `DealClaimPlonkVerifier` `0xbC10F50a43af72c5e3742c104bbD2dbC15c3f5a0`, behind `ZKDealVerifierAdapter` `0xD5F4257b0be431433a9663e373E46adA2379da69`
-- `JoinSplitPlonkVerifier` `0xC06C2b507E14748601567160F3512CFDFcb74e5E`, behind `JoinSplitVerifierAdapter` `0xD0fB4a333aD37E77C555AAe215bf6f5AcB929769`
+Deployed 2026-11-28 (second redeploy) from [`contracts/script/DeployQIE.s.sol`](contracts/script/DeployQIE.s.sol) with the PLONK verifiers. Pass the vault and token below as `CHARTA_VAULT_ADDRESS` and `CHARTA_QUSDC_ADDRESS`. Transactions and live flow results: [`docs/handoffs/TESTNET-1983-REDEPLOY-2026-11-28-2.md`](docs/handoffs/TESTNET-1983-REDEPLOY-2026-11-28-2.md). Blockscout verification is pending: the explorer does not yet index this deployment's creation blocks.
+- `MockQUSDC` (testnet only, 6 dec): `0x4f84A35FdeF6DAEcCEF69FE6854B3281FE28EE5e`
+- `ConfidentialDealVault`: `0x8514bCb1c32D9C62877079eA18Ef864a9aAB0b0b`
+- `DealClaimPlonkVerifier` `0xce76b666A5D823C4AA317fbe389Ed0959D585452`, behind `ZKDealVerifierAdapter` `0x1626Bf99Be5163864fFEB002ef856E0b7b39b9F6`
+- `JoinSplitPlonkVerifier` `0x1e7e99e8c1baf6B3c826d2fCA9e7b0dAd09e31a7`, behind `JoinSplitVerifierAdapter` `0x0502947102a99Ce534410C9C46E4F9dc3AE2d654`
 
 Mainnet (`1990`) is not deployed yet.
 
