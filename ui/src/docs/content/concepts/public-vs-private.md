@@ -1,0 +1,33 @@
+# What is public
+
+Charta limits who can read deal terms through the API. It does not hide everything on chain. This page lists what each audience can see.
+
+## Public on chain
+
+- Deal existence and `dealId`, the originator, the expiry, and the funded total.
+- Leg count, approval thresholds, the `dealRoot`, and leg commitments (hashes).
+- Mandates: grantee address, leg bitmask, cap, and expiry. Revocations too.
+- Approvals: approver address, transfer digest, and approval count.
+- Spent nullifiers (`NoteSpent`) and refunds (`DealRefunded`, with the amount).
+- Encrypted JoinSplit output notes (`EncryptedNoteCreated`). Only their recipients can read them.
+- Claim payouts. The amount and the stealth destination appear in the ERC-20 `Transfer` log, and `ConfidentialReceiptAnchored` carries the amount and nullifier. Claim payouts are public.
+
+## Hidden from chain observers
+
+- Amounts and output recipients of JoinSplit transfers. A JoinSplit splits one note into two encrypted output notes with a PLONK proof and creates no ERC-20 `Transfer` log.
+- Approvers see only a transfer digest. An approver who must check amounts needs the openings from the party that built the transfer, shared off chain.
+
+API-created deals are payout-only today. The JoinSplit relay returns `409` for them because API legs commit with keccak256, which the JoinSplit circuit cannot verify.
+
+## Off chain, at the API operator
+
+The operator stores deal records in plaintext: the total amount, and for each leg the title, amount, terms, actor, observer and approver addresses, redaction lists, and the stealth envelope. The operator can read what it stores.
+
+## Scoped views
+
+Scoped views remove term keys by role. The originator sees every term. Each leg's amount is returned to every role that can see the leg. The stealth envelope goes only to the actor. Scoped views are access control. They do not protect against chain observers or the operator.
+
+## Trust assumptions
+
+- The PLONK keys come from the public Perpetual Powers of Tau ceremony (PSE power 15). There is no single-operator trusted setup on the live path.
+- Spend ownership of a note is not enforced by the circuit. This is a documented residual risk.
