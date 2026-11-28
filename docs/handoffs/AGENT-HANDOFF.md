@@ -50,7 +50,7 @@
   - `MockQUSDC` (6 decimals): `0xc20bf12dE2FfcAa6599937051F7e345C6C8f293b`
   - `DealClaimPlonkVerifier`: `0xbC10F50a43af72c5e3742c104bbD2dbC15c3f5a0`; `ZKDealVerifierAdapter`: `0xD5F4257b0be431433a9663e373E46adA2379da69`
   - `JoinSplitPlonkVerifier`: `0xC06C2b507E14748601567160F3512CFDFcb74e5E`; `JoinSplitVerifierAdapter`: `0xD0fB4a333aD37E77C555AAe215bf6f5AcB929769`
-  - Blockscout verification of this deployment: **not done**.
+  - Blockscout verification of this deployment: **pending**. Approved 2026-11-28. Attempts were rejected because the explorer had not indexed the deployment block (`10027510`), so nothing was published.
 - **Live flows, all four passing on this deployment (exit 0):**
   - Rehearsal (`api/scripts/testnet-rehearsal.ts`): fund `0x497527b032677ca1be9668beccca011961d6e5c905ece1a8ba7f7c06d91dd8f2`; relayed stealth claim `0xaf8e8d2be6fdf0012aa4acf0375414f38a4eb5dc7b27bf48f4db1e39325e7333`; the API JoinSplit relay returns HTTP 409 for the API deal.
   - Five-wallet business flow (`api/scripts/business-flow-import-export.ts`): fund `0x2344b6fbca9c13a06caa62fc766427bda47cbc7d3c2aa1941a66d3441ee7a5d5`; leg 0 and leg 1 settled by stealth claims (`0x39fc2242f7870ad6b78bef13902e4b7c9ca57a298f94bdd8bc93e60eec559d4f`, `0x39f42f3486f14a684f538ec3ff73761f3633043cbf529e653cc4431cdee128a2`); auditor dossier `PARTIALLY_SETTLED` (leg 2 open).
@@ -94,7 +94,7 @@
 
 2. **Hackathon Submission Pack (`README.md` + Demo Script):**
    - Update `README.md` with:
-     - Live Mainnet (`1990`) & Testnet (`1983`) verified contract addresses and explorer links. The `1983` redeploy is not yet verified on Blockscout; that needs user approval, because it publishes source code.
+     - Live Mainnet (`1990`) & Testnet (`1983`) verified contract addresses and explorer links. The `1983` redeploy is not yet verified on Blockscout. It was approved on 2026-11-28, and the attempts were blocked by explorer indexing.
      - Side-by-side 5-wallet Import/Export showcase (`acme.qie`, `supplier.qie`, `freight.qie`, `qa.qie`, `auditor.qie`) and the 3-step vault privacy model.
      - Reproducible 3-minute judge demo script (`api/scripts/business-flow-import-export.ts`, `charta-sdk`, `/docs`, `@charta/mcp-server`).
 

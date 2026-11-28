@@ -36,7 +36,7 @@ Status: local commits only; nothing pushed. This record lists what remains open 
   - `dist/` must be rebuilt after pulling.
 
 ## 4. Testnet and operations
-- **Blockscout.** The 2026-11-28 redeploy is not verified, and its sources are not published. Publishing needs the user's approval.
+- **Blockscout.** The 2026-11-28 redeploy is not verified on Blockscout, and no sources are published. The user approved verification on 2026-11-28, but the explorer had not indexed the deployment block (`10027510`) when it was tried. Retry once that block is indexed.
 - **Live script timing.** The API applies only blocks at least `CHAIN_CONFIRMATIONS` deep (default 12). The TypeScript rehearsals in `api/scripts/` wait for that depth. `scripts/testnet-e2e.mjs` and `scripts/testnet-joinsplit-e2e.mjs` do not, so a read right after a funding transaction can miss it. Both passed live on 2026-11-28.
 - **Superseded deployments.** Data on the 2026-11-26 deployments does not carry over. Re-verify any payout recorded there against the current vault.
 - **Mainnet `1990`.** Not deployed. The deployer held 0 QIE at the 2026-11-28 check. No mainnet transaction is planned until the user approves a funded plan.
@@ -47,10 +47,10 @@ Status: local commits only; nothing pushed. This record lists what remains open 
 
 ## 5. Open decisions
 1. **Mainnet funding.** The deployer needs QIE on `1990` before any mainnet deployment. Ask before any mainnet transaction.
-2. **Blockscout verification of the 1983 redeploy.** Publishes the sources on the public explorer. Approve or skip.
+2. **Blockscout verification of the 1983 redeploy.** Approved on 2026-11-28. Blocked until the explorer indexes the deployment block (`10027510`).
 3. **Owner-held secret for spends.** Needs new circuits. Deferred until after the deadline.
 4. **Poseidon commitments for API legs.** Would let the JoinSplit relay work for API-created deals. Not started.
 5. **JoinSplit relay for API-created deals.** Off (409). This is the current policy; confirm it.
 6. **QIEDEX network errors.** Currently return 503. Confirm.
 7. **Refused verify attempts.** They are not audited. Decide whether to log them. This is a small change that needs tests.
-8. **x402.** The shipped server does not enable it. Decide whether to wire it before launch or keep it off.
+8. **x402.** Decided on 2026-11-28: keep it off for launch. The shipped server does not enable it, so `/api/x402/deals` returns 503.

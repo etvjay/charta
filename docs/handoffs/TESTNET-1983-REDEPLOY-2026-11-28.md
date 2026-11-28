@@ -18,7 +18,7 @@
 | `JoinSplitPlonkVerifier` | `0xC06C2b507E14748601567160F3512CFDFcb74e5E` |
 | `JoinSplitVerifierAdapter` | `0xD0fB4a333aD37E77C555AAe215bf6f5AcB929769` |
 
-Checks at deploy: vault runtime 12,614 bytes, `MAX_LEG_SIGNERS` 16, and the settlement token and verifier adapters read back as the addresses above. Blockscout verification has not been run for this deployment.
+Checks at deploy: vault runtime 12,614 bytes, `MAX_LEG_SIGNERS` 16, and the settlement token and verifier adapters read back as the addresses above. Blockscout verification is pending. It was approved on 2026-11-28. Attempts were rejected because the explorer had not indexed the deployment block (`10027510`), so nothing was published. Retry the README command once that block is indexed.
 
 **Superseded (do not use):**
 - Redeploy of 2026-11-26 (before per-transfer approvals and PLONK): vault `0x7D98B5AC2C8E7aFeE66A73034F64a2Eb85EEFcd8`, `MockQUSDC` `0x4eB9Ad93f84Fd37f75D2dEf3b3C7B64192978A09`.
