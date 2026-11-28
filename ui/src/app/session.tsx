@@ -1,0 +1,145 @@
+import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
+import type { Signer } from "ethers";
+import {
+  ChartaClient,
+  type CreateDealInput,
+  type CreateDealResponse,
+  type RelayClaimPayload,
+  type ScopedDealView,
+} from "../api/client";
+import { approveTransfer, fundDeal, grantMandate, signClaim, type ChainConfig } from "../chain/vault";
+import { createQieBrowserProvider, discoverQieProvider } from "../wallet/qieWallet";
+import { NETWORKS, type NetworkKey } from "./networks";
+
+export interface ClientLike {
+  getView(dealId: string): Promise<ScopedDealView>;
+  createDeal(input: CreateDealInput, idempotencyKey?: string): Promise<CreateDealResponse>;
+  relayClaim(dealId: string, payload: RelayClaimPayload): Promise<{ txHash: string }>;
+  getReceipt(dealId: string, legIndex: number): Promise<Record<string, unknown>>;
+}
+
+export interface ChainOps {
+  fundDeal: typeof fundDeal;
+  approveTransfer: typeof approveTransfer;
+  grantMandate: typeof grantMandate;
+  signClaim: typeof signClaim;
+}
+
+export interface SessionInitial {
+  baseUrl?: string;
+  apiKey?: string;
+  signer?: Signer;
+  address?: string;
+}
+
+interface SessionProviderProps {
+  children: ReactNode;
+  makeClient?: (config: { baseUrl: string; apiKey: string; signer: Signer }) => ClientLike;
+  connectWallet?: () => Promise<Signer>;
+  chainOps?: ChainOps;
+  now?: () => number;
+  initial?: SessionInitial;
+}
+
+export interface Session {
+  baseUrl: string;
+  setBaseUrl(v: string): void;
+  apiKey: string;
+  setApiKey(v: string): void;
+  network: NetworkKey;
+  selectNetwork(key: NetworkKey): void;
+  chain: ChainConfig;
+  setChain(c: ChainConfig): void;
+  signer: Signer | null;
+  address: string;
+  connect(): Promise<void>;
+  connected: boolean;
+  client(): ClientLike;
+  chainOps: ChainOps;
+  now(): number;
+  loadDeal(dealId: string, force?: boolean): Promise<ScopedDealView>;
+}
+
+async function defaultConnectWallet(): Promise<Signer> {
+  const provider = await discoverQieProvider();
+  if (!provider) throw new Error("QIE Wallet not found. Install it or open this page in a browser that has it.");
+  await provider.request({ method: "eth_requestAccounts" });
+  return createQieBrowserProvider(provider).getSigner();
+}
+
+const defaultMakeClient: NonNullable<SessionProviderProps["makeClient"]> = (config) => new ChartaClient(config);
+const defaultChainOps: ChainOps = { fundDeal, approveTransfer, grantMandate, signClaim };
+
+const SessionContext = createContext<Session | null>(null);
+
+/** Everything lives in memory. Nothing here is written to storage, so a reload clears the API key and wallet link. */
+export function SessionProvider({
+  children,
+  makeClient = defaultMakeClient,
+  connectWallet = defaultConnectWallet,
+  chainOps = defaultChainOps,
+  now = Date.now,
+  initial,
+}: SessionProviderProps) {
+  const [baseUrl, setBaseUrl] = useState(initial?.baseUrl ?? "http://localhost:8080");
+  const [apiKey, setApiKey] = useState(initial?.apiKey ?? "");
+  const [network, setNetwork] = useState<NetworkKey>("testnet");
+  const [chain, setChain] = useState<ChainConfig>(NETWORKS.testnet);
+  const [signer, setSigner] = useState<Signer | null>(initial?.signer ?? null);
+  const [address, setAddress] = useState(initial?.address ?? "");
+  const [views, setViews] = useState<Record<string, ScopedDealView>>({});
+  const viewsRef = useRef(views);
+  viewsRef.current = views;
+
+  const client = useCallback(() => makeClient({ baseUrl, apiKey, signer: signer as Signer }), [makeClient, baseUrl, apiKey, signer]);
+
+  const connect = useCallback(async () => {
+    const s = await connectWallet();
+    setAddress(await s.getAddress());
+    setSigner(s);
+  }, [connectWallet]);
+
+  const loadDeal = useCallback(
+    async (dealId: string, force = false) => {
+      const cached = viewsRef.current[dealId];
+      if (cached && !force) return cached;
+      const view = await client().getView(dealId);
+      setViews((v) => ({ ...v, [dealId]: view }));
+      return view;
+    },
+    [client]
+  );
+
+  const value = useMemo<Session>(
+    () => ({
+      baseUrl,
+      setBaseUrl,
+      apiKey,
+      setApiKey,
+      network,
+      selectNetwork: (key) => {
+        setNetwork(key);
+        setChain(NETWORKS[key]);
+      },
+      chain,
+      setChain,
+      signer,
+      address,
+      connect,
+      connected: Boolean(signer && apiKey && baseUrl.trim()),
+      client,
+      chainOps,
+      now,
+      loadDeal,
+    }),
+    [baseUrl, apiKey, network, chain, signer, address, connect, client, chainOps, now, loadDeal]
+  );
+
+  return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
+}
+
+export function useSession(): Session {
+  const s = useContext(SessionContext);
+  if (!s) throw new Error("useSession must be used inside SessionProvider");
+  return s;
+}

@@ -1,7 +1,8 @@
 import type { RouteObject } from "react-router-dom";
 import { Link } from "react-router-dom";
 import { Layout } from "./components/Layout";
-import { AppPage } from "./pages/AppPage";
+import { AppRoot } from "./app/AppRoot";
+import { appChildren } from "./app/routes";
 import { Landing } from "./pages/Landing";
 import { DocsPage } from "./docs/DocsPage";
 
@@ -21,7 +22,7 @@ export const routes: RouteObject[] = [
     element: <Layout />,
     children: [
       { path: "/", element: <Landing /> },
-      { path: "/app", element: <AppPage /> },
+      { path: "/app", element: <AppRoot />, children: appChildren },
       { path: "/docs", element: <DocsPage /> },
       { path: "/docs/*", element: <DocsPage /> },
       { path: "*", element: <NotFound /> },
