@@ -79,7 +79,7 @@ const view = await charta.getScopedView("PO-2026-0042");
 
 Run it with each party's API key and wallet. Each caller gets only its own legs.
 
-You can also use the web app at `/app`. Enter the API URL, your API key, connect QIE Wallet, and enter the deal ID. The wallet signs each request. The API must list the app's origin in `CORS_ALLOWED_ORIGINS`. The app holds the key in memory only, so a reload clears it.
+You can also use the web app at `/app`. On the connect page, enter the API URL and your API key, then connect QIE Wallet. Then open a deal by its ID, and open a leg to approve, claim, or read the receipt. The wallet signs each request. The API must list the app's origin in `CORS_ALLOWED_ORIGINS`. The app holds the key in memory only, so a reload clears it.
 
 The same page runs the write steps from your wallet: **Create and fund** (paste the deal JSON; it approves QUSDC, then funds the vault), **Grant mandate** (originator, per leg), **Approve transfer** (approver, with the transfer digest from the party that built the transfer), **Claim payout** (the actor signs, the API relays; the payout is public on chain), and **Receipt**. Pick the network first. Mainnet moves real QUSDC.
 
