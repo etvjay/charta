@@ -118,6 +118,7 @@ export function AppPage({
   const [createState, setCreateState] = useState<ActionState & { fundTxHash?: string }>({});
 
   const [actions, setActions] = useState<Record<string, ActionState>>({});
+  const [digestInputs, setDigestInputs] = useState<Record<number, string>>({});
   const [receipt, setReceipt] = useState<{ legIndex: number; json: string } | null>(null);
 
   const client = () => makeClient({ baseUrl, apiKey, signer: signer as Signer });
@@ -408,6 +409,27 @@ export function AppPage({
                               </div>
                             );
                           })}
+                      {canApprove && (
+                        <div>
+                          <label>
+                            Transfer digest for leg {leg.legIndex}
+                            <input
+                              value={digestInputs[leg.legIndex] ?? ""}
+                              onChange={(e) => setDigestInputs((d) => ({ ...d, [leg.legIndex]: e.target.value.trim() }))}
+                              autoComplete="off"
+                            />
+                          </label>{" "}
+                          <button
+                            type="button"
+                            className="btn btn-outline"
+                            disabled={!digestInputs[leg.legIndex]}
+                            onClick={() => onApprove(leg, digestInputs[leg.legIndex])}
+                          >
+                            Approve entered digest
+                          </button>{" "}
+                          {status(`approve-${leg.legIndex}-${digestInputs[leg.legIndex] ?? ""}`)}
+                        </div>
+                      )}
                       {canClaim && (
                         <div>
                           <button type="button" className="btn btn-outline" onClick={() => onClaim(leg)}>

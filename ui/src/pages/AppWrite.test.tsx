@@ -131,6 +131,16 @@ describe("approve", () => {
     expect(await screen.findByText(/0xapprovedtx/)).toBeInTheDocument();
   });
 
+  it("approves a digest typed in, for transfers the view does not list yet", async () => {
+    const user = userEvent.setup();
+    const { chainOps } = setup(legView("APPROVER", { transferApprovals: [] }));
+    await load(user);
+    const entered = "0x" + "ab".repeat(32);
+    await user.type(screen.getByLabelText("Transfer digest for leg 0"), entered);
+    await user.click(screen.getByRole("button", { name: "Approve entered digest" }));
+    expect(chainOps.approveTransfer).toHaveBeenCalledWith(expect.objectContaining({ legIndex: 0, transferDigest: entered }));
+  });
+
   it("offers no approve control to an actor", async () => {
     const user = userEvent.setup();
     setup(legView("ACTOR"));
