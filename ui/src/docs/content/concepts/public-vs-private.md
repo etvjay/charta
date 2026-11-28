@@ -8,7 +8,8 @@ Charta limits who can read deal terms through the API. It does not hide everythi
 - Leg count, approval thresholds, the `dealRoot`, and leg commitments (hashes).
 - Mandates: grantee address, leg bitmask, cap, and expiry. Revocations too.
 - Approvals: approver address, transfer digest, and approval count.
-- Spent nullifiers and refunds.
+- Spent nullifiers (`NoteSpent`) and refunds (`DealRefunded`, with the amount).
+- Encrypted JoinSplit output notes (`EncryptedNoteCreated`). Only their recipients can read them.
 - Claim payouts. The amount and the stealth destination appear in the ERC-20 `Transfer` log, and `ConfidentialReceiptAnchored` carries the amount and nullifier. Claim payouts are public.
 
 ## Hidden from chain observers

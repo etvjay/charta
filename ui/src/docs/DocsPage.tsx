@@ -14,9 +14,36 @@ function textOf(node: ReactNode): string {
   return "";
 }
 
+const MARKDOWN_COMPONENTS = {
+  h2: ({ children }: { children?: ReactNode }) => <h2 id={slugify(textOf(children))}>{children}</h2>,
+  a: ({ href, children }: { href?: string; children?: ReactNode }) =>
+    href && href.startsWith("/") && !href.startsWith("//") ? (
+      <Link to={href}>{children}</Link>
+    ) : (
+      <a href={href} rel="noreferrer">
+        {children}
+      </a>
+    ),
+};
+
+function Markdown({ source }: { source: string }) {
+  return (
+    <ReactMarkdown remarkPlugins={[remarkGfm]} components={MARKDOWN_COMPONENTS}>
+      {source}
+    </ReactMarkdown>
+  );
+}
+
+// The docs index puts its path cards and agent box after the title and intro, before the first section.
+function splitAtFirstSection(body: string): [string, string] {
+  const at = body.indexOf("\n## ");
+  return at === -1 ? [body, ""] : [body.slice(0, at), body.slice(at + 1)];
+}
+
 export function DocsPage() {
   const { pathname } = useLocation();
   const doc = getDoc(pathname);
+  const [head, rest] = doc && doc.path === "/docs" ? splitAtFirstSection(doc.body) : ["", doc?.body ?? ""];
 
   return (
     <div className="docs">
@@ -27,17 +54,9 @@ export function DocsPage() {
       <article className="docs-main">
         {doc ? (
           <>
+            {head && <Markdown source={head} />}
             {doc.path === "/docs" && <DocsHome />}
-            <ReactMarkdown
-              remarkPlugins={[remarkGfm]}
-              components={{
-                h2: ({ children }) => <h2 id={slugify(textOf(children))}>{children}</h2>,
-                a: ({ href, children }) =>
-                  href && href.startsWith("/") ? <Link to={href}>{children}</Link> : <a href={href}>{children}</a>,
-              }}
-            >
-              {doc.body}
-            </ReactMarkdown>
+            <Markdown source={rest} />
           </>
         ) : (
           <div>

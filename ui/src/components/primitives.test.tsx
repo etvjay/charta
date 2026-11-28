@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { Button } from "./Button";
 import { Card } from "./Card";
 import { Pill } from "./Pill";
@@ -9,7 +10,11 @@ import { QieText } from "./QieText";
 
 describe("primitives", () => {
   it("Button renders a link when href is set", () => {
-    render(<Button variant="dark" href="/docs">Docs</Button>);
+    render(
+      <MemoryRouter>
+        <Button variant="dark" href="/docs">Docs</Button>
+      </MemoryRouter>
+    );
     expect(screen.getByRole("link", { name: "Docs" })).toHaveAttribute("href", "/docs");
   });
 

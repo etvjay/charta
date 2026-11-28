@@ -38,7 +38,7 @@ export function DocsHome() {
         <CodeTabs
           tabs={[
             { label: "MCP config", code: MCP_CONFIG },
-            { label: "llms.txt", code: "/llms.txt" },
+            { label: "llms.txt", code: `${window.location.origin}/llms.txt` },
           ]}
         />
       </section>

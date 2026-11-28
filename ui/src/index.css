@@ -652,11 +652,18 @@ pre,
   margin-top: 0;
 }
 
+.code-tabs-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
 .code-tabs-list {
   display: flex;
   align-items: center;
   gap: 4px;
-  margin-bottom: 8px;
 }
 
 .code-tab,
@@ -677,7 +684,6 @@ pre,
 }
 
 .code-copy {
-  margin-left: auto;
   border: 1px solid var(--line);
 }
 
@@ -784,6 +790,12 @@ pre,
 .footer-install-title {
   margin-bottom: 16px;
   font-size: 16px;
+}
+
+.footer-install-note {
+  margin: -8px 0 12px;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.55);
 }
 
 .footer-install-box {

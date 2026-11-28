@@ -19,9 +19,9 @@ describe("shell", () => {
     expect(screen.queryByRole("textbox")).toBeNull();
   });
 
-  it("footer shows the npm install command", () => {
+  it("footer shows the build-from-source command", () => {
     inRouter(<Footer />);
-    expect(screen.getByText("npm install charta-sdk")).toBeInTheDocument();
+    expect(screen.getByText("cd sdk && npm install && npm run build")).toBeInTheDocument();
   });
 
   it("footer wordmark reads Charta", () => {

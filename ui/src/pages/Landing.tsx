@@ -48,8 +48,8 @@ export function Landing() {
       <section className="dev-strip">
         <div>
           <h2>Build with it</h2>
-          <p>A TypeScript SDK, an MCP server for agents, and a REST API.</p>
-          <code>npm install charta-sdk</code>
+          <p>A TypeScript SDK, an MCP server for agents, and a REST API. Not on npm yet: build the SDK from the repository.</p>
+          <code>cd sdk && npm install && npm run build</code>
         </div>
         <div className="dev-actions">
           <Button variant="dark" href="/docs/quickstart">

@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { Button } from "./Button";
 import { Logo } from "./Logo";
 
-const INSTALL = "npm install charta-sdk";
+const INSTALL = "cd sdk && npm install && npm run build";
 
 const COLUMNS: { title: string; links: { label: string; to?: string; href?: string }[] }[] = [
   {
@@ -58,6 +58,7 @@ function CopyInstall() {
   return (
     <div className="footer-install">
       <div className="footer-install-title">Start building</div>
+      <p className="footer-install-note">Not on npm yet. Build the SDK from the repository.</p>
       <div className="footer-install-box">
         <code>{INSTALL}</code>
         <button type="button" className="btn btn-light" onClick={copy}>

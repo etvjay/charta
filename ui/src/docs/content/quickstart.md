@@ -15,25 +15,26 @@ RPC: `https://rpc4testnet.qie.digital/`. Explorer: `https://testnet.qie.digital`
 
 ## Run the API locally
 
-Copy `.env.example` from the repository root and set these variables:
+Copy `.env.example` to `.env` at the repository root and set these variables:
 
 | Variable | Value |
 |---|---|
-| `API_KEYS_JSON` | Bootstrap API keys for your org |
+| `API_KEYS_JSON` | Bootstrap keys as JSON: `{"your-api-key":{"actorAddress":"0xYourWallet","qieId":"acme.qie"}}` |
 | `QIE_RPC_URL` | `https://rpc4testnet.qie.digital/` |
 | `QIE_VAULT_ADDRESS` | The vault address above |
 | `QIE_CHAIN_ID` | `1983` |
 
-Then start it:
+The API reads the process environment, not the `.env` file itself. Export the file, then start it:
 
 ```bash
+set -a; . ./.env; set +a
 cd api
 npm install
 npm run dev
 curl http://127.0.0.1:4000/health
 ```
 
-The health call returns `{"status":"ok"}`.
+The health call returns `{"status":"ok","service":"qie-scoped-deal-api"}`.
 
 ## Create and fund a deal
 
@@ -68,7 +69,7 @@ const deal = await charta.createDeal(
 );
 ```
 
-Every leg that names an `actorQieId` needs an established, operator-verified QIE ID. The originator wallet then funds the vault with `createAndFundDeal`, using `deal.dealIdBytes32`, `deal.dealSalt`, `deal.dealRoot`, `deal.commitments`, and `deal.legThresholds`.
+Every leg that names an `actorQieId` needs an established, operator-verified QIE ID. The originator wallet then funds the vault with `createAndFundDeal`, using `deal.dealIdBytes32`, `deal.dealSalt`, `deal.dealRoot`, the total amount in base units, the expiry, `deal.commitments`, and `deal.legThresholds`.
 
 ## Read a scoped view
 
