@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import { Wallet, TypedDataEncoder, verifyTypedData, ZeroHash } from "ethers";
-import { approveTransfer, fundDeal, signClaim, CLAIM_TYPES } from "./vault";
+import { approveTransfer, fundDeal, grantMandate, signClaim, CLAIM_TYPES } from "./vault";
 
 const cfg = { chainId: 1983, vault: "0x" + "aa".repeat(20), token: "0x" + "bb".repeat(20) };
 const fakeSigner = { getAddress: async () => "0x" + "cc".repeat(20) } as never;
@@ -23,6 +23,7 @@ function fakeContracts() {
   const vaultC = {
     createAndFundDeal: vi.fn(async (...a: unknown[]) => { calls.push("fund"); void a; return receipt("0xfund"); }),
     approveTransfer: vi.fn(async () => receipt("0xapproved")),
+    grantMandate: vi.fn(async () => receipt("0xmandate")),
   };
   const contractFactory = vi.fn((address: string) => (address === cfg.token ? token : vaultC));
   return { calls, token, vaultC, contractFactory };
@@ -83,5 +84,20 @@ describe("signClaim", () => {
     expect(verifyTypedData(domain, CLAIM_TYPES, value, out.signature)).toBe(actor.address);
     expect(TypedDataEncoder.hash(domain, CLAIM_TYPES, value)).toMatch(/^0x[0-9a-f]{64}$/);
     expect(out.actor).toBe(actor.address);
+  });
+});
+
+describe("grantMandate", () => {
+  it("grants the holder a leg-scoped mandate capped at the leg amount", async () => {
+    const f = fakeContracts();
+    const holder = "0x" + "dd".repeat(20);
+    const out = await grantMandate({ signer: fakeSigner, config: cfg, dealIdBytes32: deal.dealIdBytes32, holder, legIndex: 2, maxAmountBaseUnits: "42000000", expiresAt: 1900000000, contractFactory: f.contractFactory as never });
+    expect(f.vaultC.grantMandate).toHaveBeenCalledWith(deal.dealIdBytes32, holder, 4n, 42000000n, 1900000000);
+    expect(out).toEqual({ txHash: "0xmandate" });
+  });
+
+  it("refuses a malformed holder address", async () => {
+    const f = fakeContracts();
+    await expect(grantMandate({ signer: fakeSigner, config: cfg, dealIdBytes32: deal.dealIdBytes32, holder: "0x12", legIndex: 0, maxAmountBaseUnits: "1", expiresAt: 1, contractFactory: f.contractFactory as never })).rejects.toThrow(/address/i);
   });
 });

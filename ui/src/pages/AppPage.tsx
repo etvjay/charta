@@ -8,7 +8,7 @@ import {
   type ScopedDealView,
   type ScopedLeg,
 } from "../api/client";
-import { approveTransfer, fundDeal, signClaim, type ChainConfig } from "../chain/vault";
+import { approveTransfer, fundDeal, grantMandate, signClaim, type ChainConfig } from "../chain/vault";
 import { NETWORKS, type NetworkKey } from "../app/networks";
 import { createQieBrowserProvider, discoverQieProvider } from "../wallet/qieWallet";
 
@@ -22,6 +22,7 @@ interface ClientLike {
 interface ChainOps {
   fundDeal: typeof fundDeal;
   approveTransfer: typeof approveTransfer;
+  grantMandate: typeof grantMandate;
   signClaim: typeof signClaim;
 }
 
@@ -87,7 +88,7 @@ async function defaultConnectWallet(): Promise<Signer> {
 }
 
 const defaultMakeClient: NonNullable<AppPageProps["makeClient"]> = (config) => new ChartaClient(config);
-const defaultChainOps: ChainOps = { fundDeal, approveTransfer, signClaim };
+const defaultChainOps: ChainOps = { fundDeal, approveTransfer, grantMandate, signClaim };
 
 interface ActionState {
   pending?: boolean;
@@ -118,6 +119,7 @@ export function AppPage({
   const [createState, setCreateState] = useState<ActionState & { fundTxHash?: string }>({});
 
   const [actions, setActions] = useState<Record<string, ActionState>>({});
+  const [holderInputs, setHolderInputs] = useState<Record<number, string>>({});
   const [digestInputs, setDigestInputs] = useState<Record<number, string>>({});
   const [receipt, setReceipt] = useState<{ legIndex: number; json: string } | null>(null);
 
@@ -210,6 +212,26 @@ export function AppPage({
       await loadDeal(view.dealId);
     } catch (err) {
       setAction(key, { error: err instanceof Error ? err.message : "Approval failed" });
+    }
+  }
+
+  async function onGrant(leg: ScopedLeg) {
+    if (!view || !signer) return;
+    const key = `grant-${leg.legIndex}`;
+    setAction(key, { pending: true });
+    try {
+      const out = await chainOps.grantMandate({
+        signer,
+        config: chain,
+        dealIdBytes32: view.dealIdBytes32,
+        holder: holderInputs[leg.legIndex] ?? "",
+        legIndex: leg.legIndex,
+        maxAmountBaseUnits: leg.amountBaseUnits,
+        expiresAt: view.expiresAt,
+      });
+      setAction(key, { txHash: out.txHash });
+    } catch (err) {
+      setAction(key, { error: err instanceof Error ? err.message : "Granting the mandate failed" });
     }
   }
 
@@ -395,6 +417,27 @@ export function AppPage({
                     </td>
                     <td>{leg.settledTxHash ? shortHex(leg.settledTxHash) : "Not settled"}</td>
                     <td className="app-actions">
+                      {leg.role === "ORIGINATOR" && (
+                        <div>
+                          <label>
+                            Mandate holder for leg {leg.legIndex}
+                            <input
+                              value={holderInputs[leg.legIndex] ?? ""}
+                              onChange={(e) => setHolderInputs((h) => ({ ...h, [leg.legIndex]: e.target.value.trim() }))}
+                              autoComplete="off"
+                            />
+                          </label>{" "}
+                          <button
+                            type="button"
+                            className="btn btn-outline"
+                            disabled={!holderInputs[leg.legIndex]}
+                            onClick={() => onGrant(leg)}
+                          >
+                            Grant mandate
+                          </button>{" "}
+                          {status(`grant-${leg.legIndex}`)}
+                        </div>
+                      )}
                       {canApprove &&
                         (leg.transferApprovals ?? [])
                           .filter((t) => !t.approvedBy.some((a) => a.toLowerCase() === viewer))

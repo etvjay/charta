@@ -81,6 +81,8 @@ Run it with each party's API key and wallet. Each caller gets only its own legs.
 
 You can also use the web app at `/app`. Enter the API URL, your API key, connect QIE Wallet, and enter the deal ID. The wallet signs each request. The API must list the app's origin in `CORS_ALLOWED_ORIGINS`. The app holds the key in memory only, so a reload clears it.
 
+The same page runs the write steps from your wallet: **Create and fund** (paste the deal JSON; it approves QUSDC, then funds the vault), **Grant mandate** (originator, per leg), **Approve transfer** (approver, with the transfer digest from the party that built the transfer), **Claim payout** (the actor signs, the API relays; the payout is public on chain), and **Receipt**. Pick the network first. Mainnet moves real QUSDC.
+
 ## Check the exact transfer before approving
 
 An approver sees only a transfer digest on chain. Check amounts with the party that built the transfer before calling `approveTransfer`.

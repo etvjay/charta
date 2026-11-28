@@ -1,4 +1,4 @@
-import { Contract, ZeroHash, isHexString, type Signer } from "ethers";
+import { Contract, ZeroHash, isAddress, isHexString, type Signer } from "ethers";
 import type { CreateDealResponse } from "../api/client";
 
 export interface ChainConfig {
@@ -18,6 +18,7 @@ const TOKEN_ABI = [
 const VAULT_ABI = [
   "function createAndFundDeal(bytes32 dealId, bytes32 dealSalt, bytes32 dealRoot, uint256 totalAmount, uint64 expiresAt, bytes32[] commitments, uint8[] legThresholds)",
   "function approveTransfer(bytes32 dealId, uint8 legIndex, bytes32 transferDigest)",
+  "function grantMandate(bytes32 dealId, address actor, uint256 legMask, uint256 maxAmount, uint64 expiresAt)",
 ] as const;
 
 interface TxLike {
@@ -31,6 +32,7 @@ interface TokenLike {
 interface VaultLike {
   createAndFundDeal(...args: unknown[]): Promise<TxLike>;
   approveTransfer(dealId: string, legIndex: number, digest: string): Promise<TxLike>;
+  grantMandate(dealId: string, actor: string, legMask: bigint, maxAmount: bigint, expiresAt: number): Promise<TxLike>;
 }
 
 interface Common {
@@ -97,6 +99,30 @@ export async function approveTransfer({
   }
   const vault = contractFactory(config.vault, VAULT_ABI, signer) as VaultLike;
   const tx = await vault.approveTransfer(dealIdBytes32, legIndex, transferDigest);
+  await tx.wait();
+  return { txHash: tx.hash };
+}
+
+/** Originator only. Gives `holder` authority over one leg, up to `maxAmountBaseUnits`, until `expiresAt` (at most the deal expiry). */
+export async function grantMandate({
+  signer,
+  config,
+  dealIdBytes32,
+  holder,
+  legIndex,
+  maxAmountBaseUnits,
+  expiresAt,
+  contractFactory = defaultFactory,
+}: Common & {
+  dealIdBytes32: string;
+  holder: string;
+  legIndex: number;
+  maxAmountBaseUnits: string;
+  expiresAt: number;
+}): Promise<{ txHash: string }> {
+  if (!isAddress(holder)) throw new Error("The mandate holder must be a valid address.");
+  const vault = contractFactory(config.vault, VAULT_ABI, signer) as VaultLike;
+  const tx = await vault.grantMandate(dealIdBytes32, holder, 1n << BigInt(legIndex), BigInt(maxAmountBaseUnits), expiresAt);
   await tx.wait();
   return { txHash: tx.hash };
 }

@@ -42,6 +42,7 @@ function setup(view: ScopedDealView, overrides: Record<string, unknown> = {}) {
   const chainOps = {
     fundDeal: vi.fn(async () => ({ approveTxHash: "0xapprovetx", fundTxHash: "0xfundtx" })),
     approveTransfer: vi.fn(async () => ({ txHash: "0xapprovedtx" })),
+    grantMandate: vi.fn(async () => ({ txHash: "0xmandatetx" })),
     signClaim: vi.fn(async () => ({ signature: "0xclaimsig", actor: "0xAbC0000000000000000000000000000000000001" })),
   };
   render(
@@ -118,6 +119,28 @@ describe("create and fund", () => {
     expect(chainOps.fundDeal).toHaveBeenCalledTimes(2);
     expect(client.createDeal).toHaveBeenCalledTimes(1);
     expect(await screen.findByText(/0xfundtx/)).toBeInTheDocument();
+  });
+});
+
+describe("grant mandate", () => {
+  it("lets the originator grant a leg mandate to an address", async () => {
+    const user = userEvent.setup();
+    const { chainOps } = setup(legView("ORIGINATOR"));
+    await load(user);
+    const holder = "0x" + "dd".repeat(20);
+    await user.type(screen.getByLabelText("Mandate holder for leg 0"), holder);
+    await user.click(screen.getByRole("button", { name: "Grant mandate" }));
+    expect(chainOps.grantMandate).toHaveBeenCalledWith(expect.objectContaining({
+      signer, dealIdBytes32: "0x" + "11".repeat(32), holder, legIndex: 0, maxAmountBaseUnits: "42000000", expiresAt: 1900000000,
+    }));
+    expect(await screen.findByText(/0xmandatetx/)).toBeInTheDocument();
+  });
+
+  it("offers no mandate control to other roles", async () => {
+    const user = userEvent.setup();
+    setup(legView("APPROVER"));
+    await load(user);
+    expect(screen.queryByRole("button", { name: "Grant mandate" })).not.toBeInTheDocument();
   });
 });
 
