@@ -27,7 +27,7 @@ const created = {
   totalAmountBaseUnits: "42000000", expiresAt: 1900000000, commitments: ["0x" + "44".repeat(32)], legThresholds: [1],
 };
 
-function mount(path: string, opts: { view?: ScopedDealView; connected?: boolean; noKey?: boolean; deals?: unknown[]; listFails?: boolean; getView?: ReturnType<typeof vi.fn>; connectWallet?: () => Promise<never> } = {}) {
+function mount(path: string, opts: { view?: ScopedDealView; connected?: boolean; transferOps?: unknown; noKey?: boolean; deals?: unknown[]; listFails?: boolean; getView?: ReturnType<typeof vi.fn>; connectWallet?: () => Promise<never> } = {}) {
   const client = {
     listDeals: opts.listFails ? vi.fn().mockRejectedValue(new ChartaApiError(0, "Could not reach the API")) : vi.fn(async () => ({ deals: opts.deals ?? [], total: (opts.deals ?? []).length })),
     getView: opts.getView ?? vi.fn(async () => opts.view ?? viewOf([leg("ACTOR")])),
@@ -46,7 +46,7 @@ function mount(path: string, opts: { view?: ScopedDealView; connected?: boolean;
     [{
       path: "/app",
       element: (
-        <SessionProvider makeClient={() => client as never} connectWallet={opts.connectWallet ?? (async () => signer)} chainOps={chainOps as never} now={() => 1800000000000} initial={initial}>
+        <SessionProvider makeClient={() => client as never} connectWallet={opts.connectWallet ?? (async () => signer)} chainOps={chainOps as never} now={() => 1800000000000} initial={initial} transferOps={opts.transferOps as never}>
           <AppLayout />
         </SessionProvider>
       ),
@@ -291,6 +291,78 @@ describe("wallet network", () => {
     await user.click(screen.getByRole("button", { name: "Switch wallet network" }));
     expect(send).toHaveBeenCalledWith("wallet_switchEthereumChain", [{ chainId: "0x7bf" }]);
     await vi.waitFor(() => expect(screen.queryByRole("status")).not.toBeInTheDocument());
+  });
+});
+
+describe("transfers page", () => {
+  const NOTE = { dealId: "0x" + "12".repeat(32), legIndex: 0, stealthAddress: ADDR, amountBaseUnits: "42000000", salt: "111", secret: "222" };
+  const ops = () => ({
+    createConfidentialDeal: vi.fn(async () => ({ note: NOTE, dealId: NOTE.dealId, txHashes: ["0xfundtx2"] })),
+    splitNote: vi.fn(async () => ({ sent: { ...NOTE, amountBaseUnits: "10000000", salt: "333" }, change: { ...NOTE, amountBaseUnits: "32000000", salt: "444" }, txHash: "0xsplittx", approveTxHash: "0xapprtx" })),
+  });
+  const signerWithSig = { getAddress: async () => ADDR, signMessage: async () => "0x" + "ab".repeat(65) };
+
+  it("is in the app nav and explains the limits", async () => {
+    mount("/app/transfers", { transferOps: ops() });
+    expect(within(screen.getByRole("navigation", { name: "App" })).getByRole("link", { name: "Transfers" })).toHaveAttribute("href", "/app/transfers");
+    expect(screen.getByText(/only the wallet that created the deal can move its notes/i)).toBeInTheDocument();
+  });
+
+  it("funds a deal and lists the note it creates", async () => {
+    const user = userEvent.setup();
+    const o = ops();
+    mount("/app/transfers", { transferOps: o });
+    await user.type(screen.getByLabelText("Amount (QUSDC)"), "42");
+    await user.click(screen.getByRole("button", { name: "Fund the deal" }));
+    expect(o.createConfidentialDeal).toHaveBeenCalledWith(expect.objectContaining({ amountBaseUnits: "42000000", expiresAt: 1800000000 + 7 * 86400 }));
+    const list = await screen.findByRole("list", { name: "Your notes" });
+    expect(within(list).getByText("42 QUSDC")).toBeInTheDocument();
+    expect(await screen.findByText("0xfundtx2")).toBeInTheDocument();
+  });
+
+  it("rejects a zero amount without sending", async () => {
+    const user = userEvent.setup();
+    const o = ops();
+    mount("/app/transfers", { transferOps: o });
+    await user.type(screen.getByLabelText("Amount (QUSDC)"), "0");
+    await user.click(screen.getByRole("button", { name: "Fund the deal" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/above zero/);
+    expect(o.createConfidentialDeal).not.toHaveBeenCalled();
+  });
+
+  it("needs a note key before splitting", async () => {
+    const user = userEvent.setup();
+    const o = ops();
+    mount("/app/transfers", { transferOps: o });
+    await user.type(screen.getByLabelText("Amount (QUSDC)"), "42");
+    await user.click(screen.getByRole("button", { name: "Fund the deal" }));
+    await screen.findByRole("list", { name: "Your notes" });
+    await user.type(screen.getByLabelText("Amount to send (QUSDC)"), "10");
+    await user.click(screen.getByRole("button", { name: "Split and send" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/note key first/i);
+    expect(o.splitNote).not.toHaveBeenCalled();
+  });
+
+  it("derives a note key, splits a note, and shows the note to hand over", async () => {
+    const user = userEvent.setup();
+    const o = ops();
+    const router = createMemoryRouter(
+      [{ path: "/app", element: (<SessionProvider makeClient={() => ({ listDeals: async () => ({ deals: [], total: 0 }) }) as never} transferOps={o as never} now={() => 1800000000000} initial={{ baseUrl: "http://x", apiKey: "", signer: signerWithSig as never, address: ADDR }}><AppLayout /></SessionProvider>), children: appChildren }],
+      { initialEntries: ["/app/transfers"] }
+    );
+    render(<RouterProvider router={router} />);
+    await user.click(screen.getByRole("button", { name: "Create note key" }));
+    expect(await screen.findByRole("button", { name: "Copy note key" })).toBeInTheDocument();
+    await user.type(screen.getByLabelText("Amount (QUSDC)"), "42");
+    await user.click(screen.getByRole("button", { name: "Fund the deal" }));
+    await screen.findByRole("list", { name: "Your notes" });
+    await user.type(screen.getByLabelText("Amount to send (QUSDC)"), "10");
+    await user.type(screen.getByLabelText("Recipient wallet"), "0x" + "55".repeat(20));
+    await user.type(screen.getByLabelText("Recipient note key"), "0x02" + "ab".repeat(32));
+    await user.click(screen.getByRole("button", { name: "Split and send" }));
+    expect(o.splitNote).toHaveBeenCalledWith(expect.objectContaining({ sendAmountBaseUnits: "10000000", recipientAddress: "0x" + "55".repeat(20), note: NOTE }));
+    expect(await screen.findByTestId("handoff-note")).toHaveTextContent('"amountBaseUnits": "10000000"');
+    expect(within(screen.getByRole("list", { name: "Your notes" })).getByText("32 QUSDC")).toBeInTheDocument();
   });
 });
 

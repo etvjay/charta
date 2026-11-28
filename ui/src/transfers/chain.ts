@@ -1,0 +1,174 @@
+import { Contract, isAddress, type Signer } from "ethers";
+import type { ChainConfig } from "../chain/vault";
+import { computeDealId, encryptNote, noteCommitment, noteNullifier, notesHash, randomDealSalt, randomFieldElement, type Note } from "./notes";
+import { proveJoinSplit, type JoinSplitInput } from "./prove";
+
+type ContractFactory = (address: string, abi: readonly string[], signer: Signer) => unknown;
+const defaultFactory: ContractFactory = (a, abi, s) => new Contract(a, abi, s);
+type Prover = (input: JoinSplitInput) => Promise<{ proof: string; publicInputs: string[] }>;
+
+const TOKEN_ABI = [
+  "function approve(address spender, uint256 amount) returns (bool)",
+  "function allowance(address owner, address spender) view returns (uint256)",
+] as const;
+const VAULT_ABI = [
+  "function createAndFundDeal(bytes32 dealId, bytes32 dealSalt, bytes32 dealRoot, uint256 totalAmount, uint64 expiresAt, bytes32[] commitments, uint8[] legThresholds)",
+  "function grantMandate(bytes32 dealId, address actor, uint256 legMask, uint256 maxAmount, uint64 expiresAt)",
+  "function approveTransfer(bytes32 dealId, uint8 legIndex, bytes32 transferDigest)",
+  "function joinSplitApprovalDigest(bytes32 dealId, uint8 legIndex, bytes32 inCommitment, bytes32 inNullifier, bytes32[2] outCommitments, bytes[2] encryptedNotes) pure returns (bytes32)",
+  "function transferConfidentialNoteWithZKProof(bytes32 dealId, uint8 legIndex, bytes32 inCommitment, bytes32 inNullifier, bytes32[2] outCommitments, bytes[2] encryptedNotes, bytes proof)",
+] as const;
+
+interface Tx {
+  hash: string;
+  wait(): Promise<unknown>;
+}
+interface TokenLike {
+  approve(spender: string, amount: bigint): Promise<Tx>;
+  allowance(owner: string, spender: string): Promise<bigint>;
+}
+interface VaultLike {
+  createAndFundDeal(...a: unknown[]): Promise<Tx>;
+  grantMandate(...a: unknown[]): Promise<Tx>;
+  approveTransfer(...a: unknown[]): Promise<Tx>;
+  joinSplitApprovalDigest(...a: unknown[]): Promise<string>;
+  transferConfidentialNoteWithZKProof(...a: unknown[]): Promise<Tx>;
+}
+
+interface Common {
+  signer: Signer;
+  config: ChainConfig;
+  contractFactory?: ContractFactory;
+}
+
+export type Step = "approve" | "create" | "mandate" | "encrypt" | "approve-transfer" | "prove" | "send";
+
+export interface CreateConfidentialDealResult {
+  note: Note;
+  dealId: string;
+  txHashes: string[];
+}
+
+/** Funds a one-note deal with a Poseidon commitment, then lets the creator move that note. */
+export async function createConfidentialDeal({
+  signer,
+  config,
+  amountBaseUnits,
+  expiresAt,
+  onStep,
+  contractFactory = defaultFactory,
+}: Common & { amountBaseUnits: string; expiresAt: number; onStep?: (s: Step) => void }): Promise<CreateConfidentialDealResult> {
+  if (!/^[1-9]\d*$/.test(amountBaseUnits)) throw new Error("The amount must be above zero.");
+  const owner = await signer.getAddress();
+  const amount = BigInt(amountBaseUnits);
+  const dealSalt = randomDealSalt();
+  const dealId = computeDealId(owner, dealSalt);
+  const note: Note = {
+    dealId,
+    legIndex: 0,
+    stealthAddress: owner,
+    amountBaseUnits,
+    salt: randomFieldElement(),
+    secret: randomFieldElement(),
+  };
+  const commitment = noteCommitment(note);
+  const token = contractFactory(config.token, TOKEN_ABI, signer) as TokenLike;
+  const vault = contractFactory(config.vault, VAULT_ABI, signer) as VaultLike;
+  const txHashes: string[] = [];
+
+  if ((await token.allowance(owner, config.vault)) < amount) {
+    onStep?.("approve");
+    const tx = await token.approve(config.vault, amount);
+    await tx.wait();
+    txHashes.push(tx.hash);
+  }
+  onStep?.("create");
+  const create = await vault.createAndFundDeal(dealId, dealSalt, commitment, amount, expiresAt, [commitment], [1]);
+  await create.wait();
+  txHashes.push(create.hash);
+  onStep?.("mandate");
+  const grant = await vault.grantMandate(dealId, owner, 1n, amount, expiresAt);
+  await grant.wait();
+  txHashes.push(grant.hash);
+  return { note, dealId, txHashes };
+}
+
+export interface SplitResult {
+  sent: Note;
+  change: Note;
+  txHash: string;
+  approveTxHash: string;
+}
+
+/** Splits one note into a note for the recipient and a change note, with a proof made in the page. */
+export async function splitNote({
+  signer,
+  config,
+  note,
+  sendAmountBaseUnits,
+  recipientAddress,
+  recipientNoteKey,
+  ownNoteKey,
+  onStep,
+  prover = proveJoinSplit,
+  contractFactory = defaultFactory,
+}: Common & {
+  note: Note;
+  sendAmountBaseUnits: string;
+  recipientAddress: string;
+  recipientNoteKey: string;
+  ownNoteKey: string;
+  onStep?: (s: Step) => void;
+  prover?: Prover;
+}): Promise<SplitResult> {
+  if (!isAddress(recipientAddress)) throw new Error("The recipient address is not valid.");
+  if (!/^[1-9]\d*$/.test(sendAmountBaseUnits)) throw new Error("The amount to send must be above zero.");
+  const total = BigInt(note.amountBaseUnits);
+  const send = BigInt(sendAmountBaseUnits);
+  if (send >= total) throw new Error("The amount to send must be less than the note, so a change note remains.");
+  const owner = await signer.getAddress();
+  const vault = contractFactory(config.vault, VAULT_ABI, signer) as VaultLike;
+
+  const inCommitment = noteCommitment(note);
+  const inNullifier = noteNullifier(inCommitment, note.secret);
+  const sent: Note = { dealId: note.dealId, legIndex: note.legIndex, stealthAddress: recipientAddress, amountBaseUnits: send.toString(), salt: randomFieldElement(), secret: randomFieldElement() };
+  const change: Note = { dealId: note.dealId, legIndex: note.legIndex, stealthAddress: owner, amountBaseUnits: (total - send).toString(), salt: randomFieldElement(), secret: randomFieldElement() };
+  const out0 = noteCommitment(sent);
+  const out1 = noteCommitment(change);
+
+  onStep?.("encrypt");
+  const payload = (n: Note) => ({ dealId: n.dealId, legIndex: n.legIndex, stealthAddress: n.stealthAddress, amountBaseUnits: n.amountBaseUnits, salt: n.salt, secret: n.secret });
+  const enc0 = await encryptNote(recipientNoteKey, payload(sent));
+  const enc1 = await encryptNote(ownNoteKey, payload(change));
+
+  onStep?.("approve-transfer");
+  const digest = await vault.joinSplitApprovalDigest(note.dealId, note.legIndex, inCommitment, inNullifier, [out0, out1], [enc0, enc1]);
+  const approve = await vault.approveTransfer(note.dealId, note.legIndex, digest);
+  await approve.wait();
+
+  onStep?.("prove");
+  const { proof } = await prover({
+    dealId: BigInt(note.dealId).toString(),
+    legIndex: String(note.legIndex),
+    inCommitment: BigInt(inCommitment).toString(),
+    inNullifier: BigInt(inNullifier).toString(),
+    outCommitment0: BigInt(out0).toString(),
+    outCommitment1: BigInt(out1).toString(),
+    notesHash: notesHash(enc0, enc1).toString(),
+    inAmount: note.amountBaseUnits,
+    inStealthAddr: BigInt(note.stealthAddress).toString(),
+    inSalt: note.salt,
+    inSecret: note.secret,
+    outAmount0: sent.amountBaseUnits,
+    outStealthAddr0: BigInt(sent.stealthAddress).toString(),
+    outSalt0: sent.salt,
+    outAmount1: change.amountBaseUnits,
+    outStealthAddr1: BigInt(change.stealthAddress).toString(),
+    outSalt1: change.salt,
+  });
+
+  onStep?.("send");
+  const tx = await vault.transferConfidentialNoteWithZKProof(note.dealId, note.legIndex, inCommitment, inNullifier, [out0, out1], [enc0, enc1], proof);
+  await tx.wait();
+  return { sent, change, txHash: tx.hash, approveTxHash: approve.hash };
+}

@@ -11,6 +11,9 @@ import {
 import { approveTransfer, fundDeal, grantMandate, signClaim, type ChainConfig } from "../chain/vault";
 import { createQieBrowserProvider, discoverQieProvider } from "../wallet/qieWallet";
 import { NETWORKS, type NetworkKey } from "./networks";
+import { createConfidentialDeal, splitNote } from "../transfers/chain";
+import { deriveNoteKey, type NoteKey } from "../transfers/noteKey";
+import type { Note } from "../transfers/notes";
 
 export interface ClientLike {
   listDeals(): Promise<{ deals: DealSummary[]; total: number }>;
@@ -27,6 +30,11 @@ export interface ChainOps {
   signClaim: typeof signClaim;
 }
 
+export interface TransferOps {
+  createConfidentialDeal: typeof createConfidentialDeal;
+  splitNote: typeof splitNote;
+}
+
 export interface SessionInitial {
   baseUrl?: string;
   apiKey?: string;
@@ -39,6 +47,7 @@ interface SessionProviderProps {
   makeClient?: (config: { baseUrl: string; apiKey: string; signer: Signer }) => ClientLike;
   connectWallet?: () => Promise<Signer>;
   chainOps?: ChainOps;
+  transferOps?: TransferOps;
   now?: () => number;
   initial?: SessionInitial;
 }
@@ -65,6 +74,12 @@ export interface Session {
   views: Record<string, ScopedDealView>;
   walletChainId: number | null;
   switchWalletNetwork(): Promise<void>;
+  transferOps: TransferOps;
+  noteKey: NoteKey | null;
+  createNoteKey(): Promise<void>;
+  notes: Note[];
+  addNotes(n: Note[]): void;
+  replaceNote(old: Note, next: Note): void;
 }
 
 async function defaultConnectWallet(): Promise<Signer> {
@@ -75,6 +90,7 @@ async function defaultConnectWallet(): Promise<Signer> {
 }
 
 const defaultMakeClient: NonNullable<SessionProviderProps["makeClient"]> = (config) => new ChartaClient(config);
+const defaultTransferOps: TransferOps = { createConfidentialDeal, splitNote };
 const defaultChainOps: ChainOps = { fundDeal, approveTransfer, grantMandate, signClaim };
 
 /** Set VITE_API_URL at build time to point the app at a hosted API. */
@@ -88,6 +104,7 @@ export function SessionProvider({
   makeClient = defaultMakeClient,
   connectWallet = defaultConnectWallet,
   chainOps = defaultChainOps,
+  transferOps = defaultTransferOps,
   now = Date.now,
   initial,
 }: SessionProviderProps) {
@@ -100,6 +117,8 @@ export function SessionProvider({
   const [views, setViews] = useState<Record<string, ScopedDealView>>({});
   const [known, setKnown] = useState<string[]>([]);
   const [walletChainId, setWalletChainId] = useState<number | null>(null);
+  const [noteKey, setNoteKey] = useState<NoteKey | null>(null);
+  const [notes, setNotes] = useState<Note[]>([]);
   const viewsRef = useRef(views);
   viewsRef.current = views;
 
@@ -126,6 +145,11 @@ export function SessionProvider({
     await provider.send("wallet_switchEthereumChain", [{ chainId: "0x" + chain.chainId.toString(16) }]);
     await readWalletChain();
   }, [signer, chain.chainId, readWalletChain]);
+
+  const createNoteKey = useCallback(async () => {
+    if (!signer) throw new Error("Connect your wallet first.");
+    setNoteKey(await deriveNoteKey(signer));
+  }, [signer]);
 
   const connect = useCallback(async () => {
     const s = await connectWallet();
@@ -171,8 +195,14 @@ export function SessionProvider({
       views,
       walletChainId,
       switchWalletNetwork,
+      transferOps,
+      noteKey,
+      createNoteKey,
+      notes,
+      addNotes: (n) => setNotes((cur) => [...cur, ...n]),
+      replaceNote: (old, next) => setNotes((cur) => cur.map((x) => (x.salt === old.salt ? next : x))),
     }),
-    [baseUrl, apiKey, network, chain, signer, address, connect, client, chainOps, now, loadDeal, known, remember, views, walletChainId, switchWalletNetwork]
+    [baseUrl, apiKey, network, chain, signer, address, connect, client, chainOps, now, loadDeal, known, remember, views, walletChainId, switchWalletNetwork, transferOps, noteKey, createNoteKey, notes]
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

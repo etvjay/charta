@@ -1,0 +1,225 @@
+import { useEffect, useState } from "react";
+import { Copyable } from "../Copyable";
+import { formatQusdc } from "../format";
+import { useSession } from "../session";
+import { toBaseUnits } from "../dealForm";
+import { decryptNote } from "../../transfers/notes";
+import { zkFilesAvailable } from "../../transfers/prove";
+import type { Note } from "../../transfers/notes";
+import type { Step } from "../../transfers/chain";
+
+const STEP_TEXT: Record<Step, string> = {
+  approve: "Approve QUSDC in your wallet",
+  create: "Fund the deal in your wallet",
+  mandate: "Grant yourself the right to move the note, in your wallet",
+  encrypt: "Encrypting the new notes",
+  "approve-transfer": "Approve this transfer in your wallet",
+  prove: "Making the proof in this page. This takes about half a minute.",
+  send: "Send the transfer in your wallet",
+};
+
+function NoteCard({ note, onSplit, busy }: { note: Note; onSplit: (n: Note, amount: string, to: string, key: string) => void; busy: boolean }) {
+  const [amount, setAmount] = useState("");
+  const [to, setTo] = useState("");
+  const [key, setKey] = useState("");
+  return (
+    <li className="app-action">
+      <p>
+        <strong className="num">{formatQusdc(note.amountBaseUnits)}</strong> in deal <Copyable value={note.dealId} label="deal ID" />
+      </p>
+      <label>
+        Amount to send (QUSDC)
+        <input value={amount} inputMode="decimal" onChange={(e) => setAmount(e.target.value)} />
+      </label>
+      <label>
+        Recipient wallet
+        <input value={to} onChange={(e) => setTo(e.target.value.trim())} autoComplete="off" placeholder="0x…" />
+      </label>
+      <label>
+        Recipient note key
+        <input value={key} onChange={(e) => setKey(e.target.value.trim())} autoComplete="off" placeholder="Their public note key, 0x02… or 0x03…" />
+      </label>
+      <button type="button" className="btn btn-dark" disabled={busy} onClick={() => onSplit(note, amount, to, key)}>
+        Split and send
+      </button>
+    </li>
+  );
+}
+
+export function TransfersPage() {
+  const s = useSession();
+  const [amount, setAmount] = useState("");
+  const [days, setDays] = useState("7");
+  const [step, setStep] = useState<Step | null>(null);
+  const [error, setError] = useState("");
+  const [txs, setTxs] = useState<string[]>([]);
+  const [handoff, setHandoff] = useState<Note | null>(null);
+  const [zkReady, setZkReady] = useState<boolean | null>(null);
+  const [cipher, setCipher] = useState("");
+  const [readOut, setReadOut] = useState("");
+  const busy = step !== null;
+
+  useEffect(() => {
+    let live = true;
+    void zkFilesAvailable().then((ok) => live && setZkReady(ok));
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  async function run(fn: () => Promise<void>) {
+    setError("");
+    try {
+      await fn();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "That did not work");
+    } finally {
+      setStep(null);
+    }
+  }
+
+  const makeKey = () => run(async () => s.createNoteKey());
+
+  const create = () =>
+    run(async () => {
+      const units = toBaseUnits(amount);
+      const d = Number(days);
+      if (!units) throw new Error("The amount must be above zero, with at most 6 decimals.");
+      if (!Number.isFinite(d) || d <= 0) throw new Error("Expiry must be a number of days above zero.");
+      setTxs([]);
+      setHandoff(null);
+      const out = await s.transferOps.createConfidentialDeal({
+        signer: s.signer!,
+        config: s.chain,
+        amountBaseUnits: units,
+        expiresAt: Math.floor(s.now() / 1000) + Math.round(d * 86400),
+        onStep: setStep,
+      });
+      s.addNotes([out.note]);
+      setTxs(out.txHashes);
+    });
+
+  const split = (note: Note, amt: string, to: string, recipientKey: string) =>
+    run(async () => {
+      const units = toBaseUnits(amt);
+      if (!units) throw new Error("The amount to send must be above zero, with at most 6 decimals.");
+      if (!s.noteKey) throw new Error("Create your note key first.");
+      setTxs([]);
+      const out = await s.transferOps.splitNote({
+        signer: s.signer!,
+        config: s.chain,
+        note,
+        sendAmountBaseUnits: units,
+        recipientAddress: to,
+        recipientNoteKey: recipientKey,
+        ownNoteKey: s.noteKey.publicKey,
+        onStep: setStep,
+      });
+      s.replaceNote(note, out.change);
+      setHandoff(out.sent);
+      setTxs([out.approveTxHash, out.txHash]);
+    });
+
+  const read = () =>
+    run(async () => {
+      if (!s.noteKey) throw new Error("Create your note key first.");
+      const p = await decryptNote(s.noteKey.privateKey, cipher.trim());
+      setReadOut(JSON.stringify(p, null, 2));
+    });
+
+  return (
+    <section>
+      <h1>Confidential transfers</h1>
+      <p className="app-note">
+        Move value inside a deal without showing the amounts on chain. A transfer splits one note into two, and a proof made in this page
+        shows the split is valid. The chain sees the notes and the proof, not the amounts. In this version only the wallet that created the
+        deal can move its notes. The deal total is public when it is funded, and the person you send a note to also learns its spend
+        secret.
+      </p>
+      {zkReady === false && (
+        <p role="status" className="app-warn">
+          The proving files are not on this server, so transfers cannot be made here. Build with the circuit files present.
+        </p>
+      )}
+
+      <h2>1. Your note key</h2>
+      {s.noteKey ? (
+        <p>
+          Share this key so others can send you notes: <Copyable value={s.noteKey.publicKey} label="note key" full />
+        </p>
+      ) : (
+        <div className="app-row">
+          <button type="button" className="btn btn-outline" disabled={busy || !s.signer} onClick={makeKey}>
+            Create note key
+          </button>
+          <span className="app-note">Your wallet signs one message. Nothing is sent to the chain.</span>
+        </div>
+      )}
+
+      <h2>2. Create a confidential deal</h2>
+      <div className="app-form">
+        <label>
+          Amount (QUSDC)
+          <input value={amount} inputMode="decimal" onChange={(e) => setAmount(e.target.value)} />
+        </label>
+        <label>
+          Expires in (days)
+          <input value={days} inputMode="decimal" onChange={(e) => setDays(e.target.value)} />
+        </label>
+        <div className="app-row">
+          <button type="button" className="btn btn-dark" disabled={busy} onClick={create}>
+            Fund the deal
+          </button>
+        </div>
+      </div>
+
+      <h2>3. Your notes</h2>
+      {s.notes.length === 0 ? (
+        <p className="app-empty">No notes yet. Funding a deal creates one. Notes live in this page only, so copy any you need to keep.</p>
+      ) : (
+        <ul className="app-actions" aria-label="Your notes">
+          {s.notes.map((n) => (
+            <NoteCard key={n.salt} note={n} busy={busy} onSplit={split} />
+          ))}
+        </ul>
+      )}
+
+      {step && <p className="app-status">{STEP_TEXT[step]}</p>}
+      {error && (
+        <p role="alert" className="app-error">
+          {error}
+        </p>
+      )}
+      {txs.length > 0 && (
+        <div className="app-done">
+          {txs.map((t) => (
+            <p key={t} className="app-status">
+              Tx <Copyable value={t} label="transaction" kind="tx" />
+            </p>
+          ))}
+        </div>
+      )}
+      {handoff && (
+        <div className="app-action">
+          <p>Give this note to the recipient. It holds the spend secret, so send it privately.</p>
+          <pre data-testid="handoff-note">{JSON.stringify(handoff, null, 2)}</pre>
+          <Copyable value={JSON.stringify(handoff)} label="note" full={false} />
+        </div>
+      )}
+
+      <h2>Read a note sent to you</h2>
+      <div className="app-form">
+        <label>
+          Encrypted note
+          <input value={cipher} onChange={(e) => setCipher(e.target.value)} autoComplete="off" placeholder="0x…" />
+        </label>
+        <div className="app-row">
+          <button type="button" className="btn btn-outline" disabled={!cipher.trim()} onClick={read}>
+            Read note
+          </button>
+        </div>
+        {readOut && <pre data-testid="read-note">{readOut}</pre>}
+      </div>
+    </section>
+  );
+}

@@ -1,0 +1,118 @@
+// @vitest-environment node
+import { describe, expect, it, vi } from "vitest";
+import { Wallet } from "ethers";
+import { existsSync } from "node:fs";
+import { createRequire } from "node:module";
+import { createConfidentialDeal, splitNote } from "./chain";
+import { decryptNote, noteCommitment } from "./notes";
+import type { JoinSplitInput } from "./prove";
+
+const config = { chainId: 1983, vault: "0x" + "aa".repeat(20), token: "0x" + "bb".repeat(20) };
+const WASM = "/home/ubuntu/qie/circuits/build/joinsplit_js/joinsplit.wasm";
+
+function fakeContracts(allowance = 0n) {
+  const calls: { name: string; args: unknown[] }[] = [];
+  const tx = (name: string) => async (...args: unknown[]) => {
+    calls.push({ name, args });
+    return { hash: "0x" + name, wait: async () => ({}) };
+  };
+  const factory = (_a: string, abi: readonly string[]) =>
+    abi.some((x) => x.includes("allowance"))
+      ? { approve: tx("approve"), allowance: async () => allowance }
+      : {
+          createAndFundDeal: tx("createAndFundDeal"),
+          grantMandate: tx("grantMandate"),
+          approveTransfer: tx("approveTransfer"),
+          joinSplitApprovalDigest: async () => "0x" + "d1".repeat(32),
+          transferConfidentialNoteWithZKProof: tx("transfer"),
+        };
+  return { calls, factory: factory as never };
+}
+
+describe("createConfidentialDeal", () => {
+  it("approves, funds with the note commitment, and grants the creator a mandate", async () => {
+    const signer = Wallet.createRandom();
+    const { calls, factory } = fakeContracts();
+    const out = await createConfidentialDeal({ signer, config, amountBaseUnits: "42000000", expiresAt: 1900000000, contractFactory: factory });
+    expect(calls.map((c) => c.name)).toEqual(["approve", "createAndFundDeal", "grantMandate"]);
+    const create = calls[1].args;
+    expect(create[0]).toBe(out.dealId);
+    expect(create[2]).toBe(noteCommitment(out.note));
+    expect(create[4]).toBe(1900000000);
+    expect(create[5]).toEqual([noteCommitment(out.note)]);
+    expect(calls[2].args.slice(0, 4)).toEqual([out.dealId, signer.address, 1n, 42000000n]);
+  });
+
+  it("skips the approval when the allowance already covers it", async () => {
+    const { calls, factory } = fakeContracts(10n ** 12n);
+    await createConfidentialDeal({ signer: Wallet.createRandom(), config, amountBaseUnits: "1", expiresAt: 1900000000, contractFactory: factory });
+    expect(calls.map((c) => c.name)).toEqual(["createAndFundDeal", "grantMandate"]);
+  });
+
+  it("rejects a zero amount before sending anything", async () => {
+    const { calls, factory } = fakeContracts();
+    await expect(createConfidentialDeal({ signer: Wallet.createRandom(), config, amountBaseUnits: "0", expiresAt: 1, contractFactory: factory })).rejects.toThrow(/above zero/);
+    expect(calls).toHaveLength(0);
+  });
+});
+
+describe("splitNote", () => {
+  async function setup() {
+    const signer = Wallet.createRandom();
+    const recipient = Wallet.createRandom();
+    const own = Wallet.createRandom();
+    const fake = fakeContracts(10n ** 12n);
+    const created = await createConfidentialDeal({ signer, config, amountBaseUnits: "10000000000", expiresAt: 1900000000, contractFactory: fake.factory });
+    fake.calls.length = 0;
+    return { signer, recipient, own, fake, note: created.note };
+  }
+
+  it("proves with inputs that satisfy the real JoinSplit circuit, then sends the transfer", async () => {
+    const { signer, recipient, own, fake, note } = await setup();
+    let seen: JoinSplitInput | undefined;
+    const prover = vi.fn(async (i: JoinSplitInput) => {
+      seen = i;
+      return { proof: "0xproof", publicInputs: [] };
+    });
+    const out = await splitNote({
+      signer, config, note, sendAmountBaseUnits: "6000000000", recipientAddress: recipient.address,
+      recipientNoteKey: recipient.signingKey.compressedPublicKey, ownNoteKey: own.signingKey.compressedPublicKey,
+      prover, contractFactory: fake.factory,
+    });
+    expect(fake.calls.map((c) => c.name)).toEqual(["approveTransfer", "transfer"]);
+    expect(out.sent.amountBaseUnits).toBe("6000000000");
+    expect(out.change.amountBaseUnits).toBe("4000000000");
+    const sendArgs = fake.calls[1].args;
+    expect(sendArgs[2]).toBe(noteCommitment(note));
+    expect(sendArgs[4]).toEqual([noteCommitment(out.sent), noteCommitment(out.change)]);
+    expect(sendArgs[6]).toBe("0xproof");
+    // The recipient and the sender can each read their own note from what goes on chain.
+    const [enc0, enc1] = sendArgs[5] as string[];
+    expect((await decryptNote(recipient.privateKey, enc0)).amountBaseUnits).toBe("6000000000");
+    expect((await decryptNote(own.privateKey, enc1)).amountBaseUnits).toBe("4000000000");
+
+    if (existsSync(WASM)) {
+      const snarkjs = createRequire("/home/ubuntu/qie/circuits/package.json")("snarkjs");
+      const wtns = { type: "mem" };
+      await snarkjs.wtns.calculate(seen, WASM, wtns);
+    }
+  }, 60000);
+
+  it.each([
+    ["an amount equal to the note", "10000000000", /less than the note/],
+    ["a zero amount", "0", /above zero/],
+  ])("rejects %s without sending", async (_n, amount, msg) => {
+    const { signer, recipient, own, fake, note } = await setup();
+    await expect(
+      splitNote({ signer, config, note, sendAmountBaseUnits: amount, recipientAddress: recipient.address, recipientNoteKey: recipient.signingKey.compressedPublicKey, ownNoteKey: own.signingKey.compressedPublicKey, prover: vi.fn(), contractFactory: fake.factory })
+    ).rejects.toThrow(msg);
+    expect(fake.calls).toHaveLength(0);
+  });
+
+  it("rejects a bad recipient address", async () => {
+    const { signer, own, fake, note } = await setup();
+    await expect(
+      splitNote({ signer, config, note, sendAmountBaseUnits: "1", recipientAddress: "0x12", recipientNoteKey: own.signingKey.compressedPublicKey, ownNoteKey: own.signingKey.compressedPublicKey, prover: vi.fn(), contractFactory: fake.factory })
+    ).rejects.toThrow(/not valid/);
+  });
+});

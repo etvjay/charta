@@ -1,5 +1,5 @@
 /// <reference types="vitest/config" />
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { copyFileSync, createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
@@ -11,6 +11,36 @@ function markdownFiles(dir: string): string[] {
     const full = join(dir, name);
     return statSync(full).isDirectory() ? markdownFiles(full) : full.endsWith(".md") ? [full] : [];
   });
+}
+
+const ZK_FILES: Record<string, string> = {
+  "joinsplit.wasm": resolve(__dirname, "../circuits/build/joinsplit_js/joinsplit.wasm"),
+  "joinsplit_plonk.zkey": resolve(__dirname, "../circuits/build/joinsplit_plonk.zkey"),
+};
+
+/** Serves the JoinSplit proving files at /zk and copies them into dist. They are build outputs that are not in git. */
+function zkArtifacts(): Plugin {
+  return {
+    name: "charta-zk-artifacts",
+    configureServer(server) {
+      server.middlewares.use("/zk", (req, res, next) => {
+        const file = ZK_FILES[(req.url ?? "").replace(/^\//, "").split("?")[0]];
+        if (!file || !existsSync(file)) return next();
+        res.setHeader("content-type", "application/octet-stream");
+        res.setHeader("content-length", statSync(file).size);
+        if (req.method === "HEAD") return res.end();
+        createReadStream(file).pipe(res);
+      });
+    },
+    closeBundle() {
+      const out = resolve(__dirname, "dist/zk");
+      for (const [name, file] of Object.entries(ZK_FILES)) {
+        if (!existsSync(file)) continue;
+        mkdirSync(out, { recursive: true });
+        copyFileSync(file, join(out, name));
+      }
+    },
+  };
 }
 
 function llmsTxt(): Plugin {
@@ -30,7 +60,7 @@ function llmsTxt(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), llmsTxt()],
+  plugins: [react(), llmsTxt(), zkArtifacts()],
   server: {
     port: 5173,
   },
