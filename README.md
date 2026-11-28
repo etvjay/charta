@@ -118,7 +118,12 @@ Deployed 2026-11-28 (second redeploy) from [`contracts/script/DeployQIE.s.sol`](
 - `DealClaimPlonkVerifier` `0xce76b666A5D823C4AA317fbe389Ed0959D585452`, behind `ZKDealVerifierAdapter` `0x1626Bf99Be5163864fFEB002ef856E0b7b39b9F6`
 - `JoinSplitPlonkVerifier` `0x1e7e99e8c1baf6B3c826d2fCA9e7b0dAd09e31a7`, behind `JoinSplitVerifierAdapter` `0x0502947102a99Ce534410C9C46E4F9dc3AE2d654`
 
-Mainnet (`1990`) is not deployed yet.
+### Mainnet (`1990`)
+
+Deployed 2026-11-28 with the official QUSDC (`0x3F43DA82eC9A4f5285F10FaF1F26EcA7319E5DA5`). All five contracts are verified on Blockscout. Record: [`docs/handoffs/MAINNET-1990-DEPLOY-2026-11-28.md`](docs/handoffs/MAINNET-1990-DEPLOY-2026-11-28.md). No live mainnet deal has been run yet.
+- `ConfidentialDealVault`: `0x183A05b900ff91f2286151c6ED9a0b3F6bD7535f`
+- `DealClaimPlonkVerifier` `0xc50fEcd59F93458C296103aE69c8Ef88737e2586`, behind `ZKDealVerifierAdapter` `0xcF3b8e9B837D4dDb49eBC0f5aFD2597f0a4f5097`
+- `JoinSplitPlonkVerifier` `0x9DD950E5982E8baa0A09A212135C99eb6225e24D`, behind `JoinSplitVerifierAdapter` `0x0DF2bb94d8F079514c37a736D1b7AbE75D3Fc03C`
 
 ## Mainnet (`1990`) Deployment
 **Blocked.** The deployer has no QIE funds on Mainnet, so nothing is deployed to chain `1990` yet.

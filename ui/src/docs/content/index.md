@@ -10,6 +10,6 @@ Charta coordinates multi-party B2B deals on one shared transaction on QIE. Each 
 
 ## Status
 
-- Charta runs on QIE Testnet (chain 1983). It is not deployed on QIE Mainnet (chain 1990).
+- Charta contracts are deployed and verified on QIE Mainnet (chain 1990, vault `0x183A05b900ff91f2286151c6ED9a0b3F6bD7535f`) and on QIE Testnet (chain 1983). No live mainnet deal has run yet.
 - Scoped views are access control in the API. They are not cryptography.
 - The SDK and MCP server are not published to npm yet. Build them from the repository for now.

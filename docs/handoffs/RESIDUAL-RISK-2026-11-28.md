@@ -39,14 +39,14 @@ Status: local commits only; nothing pushed. This record lists what remains open 
 - **Blockscout.** The second 2026-11-28 redeploy is not verified on Blockscout, and no sources are published. The user approved verification on 2026-11-28. The explorer does not yet index its creation blocks (`10029418`, `10029419`), and it also lacks the first deployment's block (`10027510`). Retry once the explorer indexes them.
 - **Live script timing.** The API applies only blocks at least `CHAIN_CONFIRMATIONS` deep (default 12). The TypeScript rehearsals in `api/scripts/` wait for that depth. `scripts/testnet-e2e.mjs` and `scripts/testnet-joinsplit-e2e.mjs` do not, so a read right after a funding transaction can miss it. Both passed live on 2026-11-28.
 - **Superseded deployments.** Data on the 2026-11-26 deployments and on the first 2026-11-28 deployment does not carry over. Re-verify any payout recorded there against the current vault.
-- **Mainnet `1990`.** Not deployed. The deployer held 0 QIE at the 2026-11-28 check. No mainnet transaction is planned until the user approves a funded plan.
+- **Mainnet `1990`.** Deployed and Blockscout-verified on 2026-11-28 (see `MAINNET-1990-DEPLOY-2026-11-28.md`). The verifiers are immutable, so a flaw means a redeploy. No live mainnet deal has run yet. Ask before any further mainnet transaction.
 - **UI (`ui/`).** A marketing site and docs shell. The role-picker preview uses labeled illustrative data, and no page calls the API or the vault. The live app (scoped views, funding, approvals, claims) is not built. The SDK and MCP server are not published to npm yet. The footer, landing page, and docs say so and show the build-from-source command. The npm name `charta-sdk` is unregistered, so someone else could claim it before we publish. A static host needs a rewrite-to-index rule for deep links such as `/docs/api`. `/llms.txt` exists only in built output. The docs route is not code-split, so the bundle is over 500 kB.
 - **Not addressed in this work:** Dockerfile and CI configuration (the repo has neither), and hosting of the live demo.
 - **SDK and MCP on npm.** This work did not publish either package.
 - **Demo output.** `scripts/demo-e2e.mjs` runs `forge script --broadcast`, which writes to `contracts/broadcast/`. That folder is gitignored.
 
 ## 5. Open decisions
-1. **Mainnet funding.** The deployer needs QIE on `1990` before any mainnet deployment. Ask before any mainnet transaction.
+1. **Live mainnet deal.** Needs QUSDC in a funded wallet. Ask before any mainnet transaction.
 2. **Blockscout verification of the 1983 redeploy.** Approved on 2026-11-28. Blocked until the explorer indexes the creation blocks (`10029418`, `10029419`).
 3. **Owner-held secret for spends.** Needs new circuits. Deferred until after the deadline.
 4. **Poseidon commitments for API legs.** Would let the JoinSplit relay work for API-created deals. Not started.

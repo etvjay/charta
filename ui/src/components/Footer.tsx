@@ -111,7 +111,7 @@ export function Footer() {
         </div>
         <div className="footer-legal">
           <span>© 2026 Charta contributors. MIT license.</span>
-          <span>Testnet 1983 deployment. Mainnet not deployed.</span>
+          <span>Live on QIE Mainnet 1990 and Testnet 1983.</span>
         </div>
         <div className="footer-wordmark" aria-hidden="true">
           <span data-testid="wordmark">Charta</span>
