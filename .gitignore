@@ -8,5 +8,7 @@ contracts/out/
 contracts/cache/
 contracts/broadcast/
 circuits/node_modules/
-circuits/build/pot*.ptau
-circuits/build/*_0000.zkey
+# Circuit build outputs are large and regenerable (ptau, zkey, r1cs, wasm). Keep the PLONK verification keys and verifiers.
+circuits/build/*
+!circuits/build/*_plonk_vk.json
+!circuits/build/*_PlonkVerifier.sol

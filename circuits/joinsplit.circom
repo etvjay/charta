@@ -11,6 +11,9 @@ template JoinSplit1x2() {
     signal input inNullifier;
     signal input outCommitment0;
     signal input outCommitment1;
+    // Hash of the two encrypted notes, computed on-chain. Binding it here stops a
+    // relayer from swapping ciphertexts after the proof is made (audit finding 6).
+    signal input notesHash;
 
     // Private witnesses
     signal input inAmount;
@@ -67,6 +70,11 @@ template JoinSplit1x2() {
     out1Hasher.inputs[3] <== outAmount1;
     out1Hasher.inputs[4] <== outSalt1;
     out1Hasher.out === outCommitment1;
+
+    // 5. Bind notesHash. A public input that no constraint uses has no effect on the
+    // proof check, so the square below makes the verifier depend on its value.
+    signal notesHashSquared;
+    notesHashSquared <== notesHash * notesHash;
 }
 
-component main { public [dealId, legIndex, inCommitment, inNullifier, outCommitment0, outCommitment1] } = JoinSplit1x2();
+component main { public [dealId, legIndex, inCommitment, inNullifier, outCommitment0, outCommitment1, notesHash] } = JoinSplit1x2();
