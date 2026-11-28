@@ -1,7 +1,9 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { createHmac } from "node:crypto";
-import { Wallet, computeAddress, keccak256, toUtf8Bytes } from "ethers";
+import { Wallet, computeAddress } from "ethers";
 import { buildApp } from "../../api/src/app.js";
+import { QiedexAdapter } from "../../api/src/adapters/qiedexAdapter.js";
+import { webhookTestConfig } from "../../api/test/helpers/webhookTestConfig.js";
 import type { ChainSyncService } from "../../api/src/services/chainSyncService.js";
 import { StaticX402Verifier } from "../../api/src/middleware/x402.js";
 import {
@@ -14,6 +16,8 @@ import {
   verifyMerkleProof,
   verifyWebhookSignature,
   createDealWithX402,
+  computeDealId,
+  randomDealSalt,
 } from "../src/index.js";
 
 describe("@qie/scoped-deal-sdk End-to-End Integration", () => {
@@ -26,10 +30,20 @@ describe("@qie/scoped-deal-sdk End-to-End Integration", () => {
 
   let app: Awaited<ReturnType<typeof buildApp>>;
   let baseUrl: string;
+  let joinSplitRelayCalls = 0;
 
   beforeAll(async () => {
     app = await buildApp({
+      ...webhookTestConfig(),
       dbPath: ":memory:",
+      verifierAddresses: [orig.address],
+      // Fake upstream, so the QIEDEX quote test makes no outbound call.
+      qiedexAdapter: new QiedexAdapter("https://qiedex.test", async () =>
+        new Response(JSON.stringify({ amountOut: "987654", priceImpactPct: "0.12", router: "0x" + "11".repeat(20) }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        })
+      ),
       apiKeys: {
         [ORIG_KEY]: { actorAddress: orig.address, qieId: "buyer.qie" },
         [SUP_KEY]: { actorAddress: sup.address, qieId: "supplier.qie" },
@@ -39,6 +53,7 @@ describe("@qie/scoped-deal-sdk End-to-End Integration", () => {
           return { txHash: "0x" + "aa".repeat(32) };
         },
         async relayJoinSplit() {
+          joinSplitRelayCalls += 1;
           return { txHash: "0x" + "bb".repeat(32) };
         },
       },
@@ -65,16 +80,18 @@ describe("@qie/scoped-deal-sdk End-to-End Integration", () => {
     const secretTerms = JSON.stringify({ unitPrice: "420.00", bankRef: "SWIFT-99" });
     const encryptedBlob = encryptEnvelope(sup.signingKey.publicKey, secretTerms);
 
+    const dealSalt = randomDealSalt();
+    const dealIdBytes32 = computeDealId(orig.address, dealSalt);
     const created = await origClient.createDeal(
       {
         dealId: "SDK-DEAL-001",
+        dealSalt,
         expiresAt: Math.floor(Date.now() / 1000) + 3600,
         legs: [
           {
             legIndex: 0,
             title: "Precision Components",
             actorAddress: sup.address,
-            actorQieId: "supplier.qie",
             actorSpendingPubKey: sup.signingKey.publicKey,
             observerAddresses: [obs.address],
             amountBaseUnits: "42000000",
@@ -91,6 +108,8 @@ describe("@qie/scoped-deal-sdk End-to-End Integration", () => {
     );
 
     expect(created.dealId).toBe("SDK-DEAL-001");
+    expect(created.dealSalt).toBe(dealSalt);
+    expect(created.dealIdBytes32).toBe(dealIdBytes32);
     const dealRoot = String(created.dealRoot);
 
     const list = await supClient.listDeals({ status: "DRAFT", limit: 10, offset: 0 });
@@ -126,11 +145,11 @@ describe("@qie/scoped-deal-sdk End-to-End Integration", () => {
     const syncSvc = (app as unknown as { chainSyncService: ChainSyncService }).chainSyncService;
     await syncSvc.applyEventBatch({
       toBlock: 200,
-      dealFunded: [{ dealIdBytes32: keccak256(toUtf8Bytes("SDK-DEAL-001")), txHash: "0x" + "11".repeat(32) }],
-      legApproved: [],
+      dealFunded: [{ dealIdBytes32: dealIdBytes32, txHash: "0x" + "11".repeat(32) }],
+      transferApproved: [],
       noteSpent: [
         {
-          dealIdBytes32: keccak256(toUtf8Bytes("SDK-DEAL-001")),
+          dealIdBytes32: dealIdBytes32,
           legIndex: 0,
           nullifier: leg.stealthEnvelope.nullifier,
           txHash: "0x" + "33".repeat(32),
@@ -161,15 +180,19 @@ describe("@qie/scoped-deal-sdk End-to-End Integration", () => {
     });
     expect(claimTx.txHash).toBe("0x" + "aa".repeat(32));
 
-    const jsTx = await supClient.relayJoinSplit("SDK-DEAL-001", {
-      legIndex: 0,
-      inCommitment: "0x" + "11".repeat(32),
-      inNullifier: leg.stealthEnvelope.nullifier,
-      outCommitments: ["0x" + "66".repeat(32), "0x" + "77".repeat(32)],
-      encryptedNotes: ["0xaa", "0xbb"],
-      proof: "0x" + "12".repeat(64),
-    });
-    expect(jsTx.txHash).toBe("0x" + "bb".repeat(32));
+    // JoinSplit relay is disabled: API-created legs use keccak commitments, which the circuit cannot verify.
+    // The API refuses with 409 before it calls the relayer.
+    await expect(
+      supClient.relayJoinSplit("SDK-DEAL-001", {
+        legIndex: 0,
+        inCommitment: "0x" + "11".repeat(32),
+        inNullifier: leg.stealthEnvelope.nullifier,
+        outCommitments: ["0x" + "66".repeat(32), "0x" + "77".repeat(32)],
+        encryptedNotes: ["0xaa", "0xbb"],
+        proof: "0x" + "12".repeat(64),
+      })
+    ).rejects.toMatchObject({ statusCode: 409 });
+    expect(joinSplitRelayCalls).toBe(0);
 
     // QIEDEX quote, org keys, webhooks & pain.001 via SDK
     const quote = await origClient.getQiedexQuote({
@@ -177,8 +200,16 @@ describe("@qie/scoped-deal-sdk End-to-End Integration", () => {
       tokenOut: "0x0087904D95BEe9E5F24dc8852804b547981A9139",
       amountIn: "1000000",
     });
-    expect((quote.tokenIn as { symbol: string }).symbol).toBe("QUSDC");
+    expect(quote.amountOut).toBe("987654");
+    expect(quote).not.toHaveProperty("tokenIn");
 
+    // D-5: a key may only carry a QIE ID that is established and bound to the caller.
+    await origClient.establishBusiness({
+      qieId: "buyer.qie",
+      legalName: "Buyer Corp",
+      jurisdiction: "US",
+      spendingPubKey: orig.signingKey.publicKey,
+    });
     const issuedKey = await origClient.issueApiKey(orig.address, "buyer.qie", "AUDITOR");
     expect(issuedKey.role).toBe("AUDITOR");
     const keys = await origClient.listApiKeys();
@@ -202,9 +233,17 @@ describe("@qie/scoped-deal-sdk End-to-End Integration", () => {
       spendingPubKey: sup.signingKey.publicKey,
     });
     expect(est.qieId).toBe("supplier.qie");
+    expect(est.operatorVerifiedAt).toBeNull();
+
+    // RT-B-001: payouts need an operator-verified QIE ID. orig is the configured verifier.
+    const verified = await origClient.verifyQieId("supplier.qie");
+    expect(verified.operatorVerifiedAt).toEqual(expect.any(String));
+    const repeat = await origClient.verifyQieId("supplier.qie");
+    expect(repeat.operatorVerifiedAt).toBe(verified.operatorVerifiedAt);
 
     const resolved = await origClient.resolveQieId("supplier.qie");
     expect(resolved.actorAddress).toBe(sup.address);
+    expect(resolved.operatorVerifiedAt).toBe(verified.operatorVerifiedAt);
 
     const dealMeta = await chartaSup.getDeal("SDK-DEAL-001");
     expect(dealMeta.totalAmountBaseUnits).toBe("REDACTED");
@@ -237,6 +276,7 @@ describe("@qie/scoped-deal-sdk End-to-End Integration", () => {
         payer: orig.address,
         txHash: "0x" + "cd".repeat(32),
         amountBaseUnits: req.maxAmountRequired,
+        signature: await orig.signMessage(`CHARTA-X402:${req.resource}:${"0x" + "cd".repeat(32)}`),
       }),
     });
     expect(x402Created.dealId).toBe("SDK-X402-1");

@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { Signer } from "ethers";
 
 export type OrgRole = "ORG_ADMIN" | "OPERATOR" | "AUDITOR" | "ERP_SERVICE";
@@ -30,9 +30,21 @@ export interface DealLegInput {
 
 export interface CreateDealInput {
   dealId: string;
+  /** Optional 32-byte salt (0x + 64 hex). The server generates one when absent. */
+  dealSalt?: string;
   expiresAt: number;
   requireVerifiedKyc?: boolean;
   legs: DealLegInput[];
+}
+
+/** Response of POST /api/deals and POST /api/deals/from-pain001. */
+export interface CreateDealResponse {
+  dealId: string;
+  /** The on-chain dealId. Pass it to createAndFundDeal with dealSalt. */
+  dealIdBytes32: string;
+  /** Salt the vault checks: dealIdBytes32 == computeDealId(originator, dealSalt). */
+  dealSalt: string;
+  [key: string]: unknown;
 }
 
 export interface Pain001ActorMapping {
@@ -43,6 +55,19 @@ export interface Pain001ActorMapping {
     approverAddresses: string[];
     observerAddresses?: string[];
   };
+}
+
+/** Response of GET /api/qie-id/:qieId, POST /api/orgs/establish, and POST /api/qie-id/:qieId/verify. */
+export interface QieBusinessProfile {
+  qieId: string;
+  actorAddress: string;
+  legalName: string;
+  jurisdiction: string;
+  spendingPubKey: string;
+  kycVerified: boolean;
+  /** Null until an operator verifies the QIE ID. Deal legs that name an unverified QIE ID are rejected. */
+  operatorVerifiedAt: string | null;
+  createdAt: string;
 }
 
 export class QieApiError extends Error {
@@ -65,11 +90,13 @@ export class QieDealClient {
     this.fetchFn = config.fetchFn ?? fetch;
   }
 
-  private async signedHeaders(method: string, pathWithQuery: string): Promise<Record<string, string>> {
+  private async signedHeaders(method: string, pathWithQuery: string, bodyText: string): Promise<Record<string, string>> {
     const timestamp = Date.now().toString();
     const nonce = "0x" + randomBytes(8).toString("hex");
     const walletAddress = await this.config.signer.getAddress();
-    const message = `QIE-DEAL-API:${method.toUpperCase()}:${pathWithQuery}:${timestamp}:${nonce}`;
+    // SPEC B: the body hash covers the exact bytes sent. An empty body hashes to SHA-256("").
+    const bodySha256 = createHash("sha256").update(bodyText, "utf8").digest("hex");
+    const message = `QIE-DEAL-API:${method.toUpperCase()}:${pathWithQuery}:${timestamp}:${nonce}:${bodySha256}`;
     const signature = await this.config.signer.signMessage(message);
 
     return {
@@ -88,17 +115,19 @@ export class QieDealClient {
     extraHeaders?: Record<string, string>,
     expectText = false
   ): Promise<T> {
-    const authHeaders = await this.signedHeaders(method, pathWithQuery);
+    // Serialize once. The hash and the sent body are the same bytes.
+    const bodyText = body !== undefined ? JSON.stringify(body) : undefined;
+    const authHeaders = await this.signedHeaders(method, pathWithQuery, bodyText ?? "");
     const headers: Record<string, string> = {
       ...authHeaders,
-      ...(body !== undefined ? { "content-type": "application/json" } : {}),
+      ...(bodyText !== undefined ? { "content-type": "application/json" } : {}),
       ...extraHeaders,
     };
 
     const res = await this.fetchFn(`${this.baseUrl}${pathWithQuery}`, {
       method,
       headers,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+      body: bodyText,
     });
 
     if (!res.ok) {
@@ -120,7 +149,7 @@ export class QieDealClient {
   // --- Deals ---
 
   createDeal(input: CreateDealInput, idempotencyKey?: string) {
-    return this.request<Record<string, unknown>>(
+    return this.request<CreateDealResponse>(
       "POST",
       "/api/deals",
       input,
@@ -133,9 +162,10 @@ export class QieDealClient {
     expiresAt: number,
     actorMapping: Pain001ActorMapping,
     idempotencyKey?: string,
-    requireVerifiedKyc?: boolean
+    requireVerifiedKyc?: boolean,
+    dealSalt?: string
   ) {
-    return this.request<Record<string, unknown>>(
+    return this.request<CreateDealResponse>(
       "POST",
       "/api/deals/from-pain001",
       {
@@ -143,6 +173,7 @@ export class QieDealClient {
         expiresAt,
         actorMapping,
         ...(requireVerifiedKyc !== undefined ? { requireVerifiedKyc } : {}),
+        ...(dealSalt !== undefined ? { dealSalt } : {}),
       },
       idempotencyKey ? { "idempotency-key": idempotencyKey } : undefined
     );
@@ -248,11 +279,16 @@ export class QieDealClient {
     jurisdiction: string;
     spendingPubKey: string;
   }) {
-    return this.request<Record<string, unknown>>("POST", "/api/orgs/establish", input);
+    return this.request<QieBusinessProfile>("POST", "/api/orgs/establish", input);
   }
 
   resolveQieId(qieId: string) {
-    return this.request<Record<string, unknown>>("GET", `/api/qie-id/${encodeURIComponent(qieId)}`);
+    return this.request<QieBusinessProfile>("GET", `/api/qie-id/${encodeURIComponent(qieId)}`);
+  }
+
+  /** Operator verification (ORG_ADMIN key whose address is in the server's QIE_VERIFIER_ADDRESSES). */
+  verifyQieId(qieId: string) {
+    return this.request<QieBusinessProfile>("POST", `/api/qie-id/${encodeURIComponent(qieId)}/verify`);
   }
 
   // --- Deals & Lifecycle ---

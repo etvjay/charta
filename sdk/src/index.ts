@@ -9,6 +9,8 @@ export {
   type OrgRole,
   type WebhookEventType,
   type Pain001ActorMapping,
+  type CreateDealResponse,
+  type QieBusinessProfile,
 } from "./client.js";
 
 export {
@@ -17,6 +19,16 @@ export {
   decryptEnvelope,
   verifyMerkleProof,
   verifyWebhookSignature,
+  computeDealId,
+  randomDealSalt,
+  encodePlonkProof,
+  joinSplitApprovalDigest,
+  claimApprovalDigest,
+  type JoinSplitApprovalInput,
+  type ClaimApprovalInput,
+  type PlonkProof,
+  type PlonkG1,
+  type PlonkScalar,
 } from "./crypto.js";
 
 export {

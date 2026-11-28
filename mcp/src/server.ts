@@ -14,6 +14,12 @@ export interface JsonRpcResponse {
   error?: { code: number; message: string; data?: unknown };
 }
 
+const DEAL_SALT_SCHEMA = {
+  type: "string",
+  pattern: "^0x[0-9a-fA-F]{64}$",
+  description: "Optional 32-byte deal salt (0x + 64 hex). Must match the salt used in createAndFundDeal.",
+};
+
 export const CHARTA_MCP_TOOLS = [
   {
     name: "charta_establish_business",
@@ -40,12 +46,14 @@ export const CHARTA_MCP_TOOLS = [
   },
   {
     name: "charta_create_deal",
-    description: "Create a scoped multiparty deal sheet on Charta with optional QIE Pass KYC gating.",
+    description:
+      "Create a scoped multiparty deal sheet on Charta with optional QIE Pass KYC gating. Returns dealIdBytes32 and dealSalt. The originator wallet then calls createAndFundDeal(dealIdBytes32, dealSalt, dealRoot, totalAmount, expiresAt, commitments, legThresholds) on the vault. Pass dealSalt to fix the salt; otherwise the server generates one.",
     inputSchema: {
       type: "object",
       required: ["dealId", "expiresAt", "legs"],
       properties: {
         dealId: { type: "string" },
+        dealSalt: DEAL_SALT_SCHEMA,
         expiresAt: { type: "integer" },
         requireVerifiedKyc: { type: "boolean" },
         legs: { type: "array" },
@@ -98,12 +106,14 @@ export const CHARTA_MCP_TOOLS = [
   },
   {
     name: "charta_ingest_pain001",
-    description: "Ingest an ISO 20022 pain.001 XML payment initiation file into a canonical Charta deal.",
+    description:
+      "Ingest an ISO 20022 pain.001 XML payment initiation file into a canonical Charta deal. Returns dealIdBytes32 and dealSalt, as charta_create_deal does. Optional dealSalt pins the salt.",
     inputSchema: {
       type: "object",
       required: ["xml", "expiresAt", "actorMapping"],
       properties: {
         xml: { type: "string" },
+        dealSalt: DEAL_SALT_SCHEMA,
         expiresAt: { type: "integer" },
         actorMapping: { type: "object" },
         requireVerifiedKyc: { type: "boolean" },
@@ -238,7 +248,8 @@ export class ChartaMcpServer {
           Number(args.expiresAt),
           args.actorMapping as Record<string, never>,
           undefined,
-          typeof args.requireVerifiedKyc === "boolean" ? args.requireVerifiedKyc : undefined
+          typeof args.requireVerifiedKyc === "boolean" ? args.requireVerifiedKyc : undefined,
+          typeof args.dealSalt === "string" ? args.dealSalt : undefined
         );
       case "charta_compliance_report":
         return this.client.getComplianceReport(String(args.dealId));

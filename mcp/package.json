@@ -1,7 +1,7 @@
 {
   "name": "@charta/mcp-server",
   "version": "0.1.0",
-  "description": "Model Context Protocol (MCP) server for Charta — Zero-Leakage Multiparty Deal Settlement on QIE",
+  "description": "Model Context Protocol (MCP) server for Charta — Confidential Multiparty Deal Settlement on QIE",
   "type": "module",
   "bin": {
     "charta-mcp": "./dist/index.js"
