@@ -1,5 +1,7 @@
 import type { RouteObject } from "react-router-dom";
 import { Link } from "react-router-dom";
+import { Layout } from "./components/Layout";
+import { AppSoon } from "./pages/AppSoon";
 
 function NotFound() {
   return (
@@ -29,8 +31,14 @@ function DocsPlaceholder() {
 }
 
 export const routes: RouteObject[] = [
-  { path: "/", element: <LandingPlaceholder /> },
-  { path: "/docs", element: <DocsPlaceholder /> },
-  { path: "/docs/*", element: <DocsPlaceholder /> },
-  { path: "*", element: <NotFound /> },
+  {
+    element: <Layout />,
+    children: [
+      { path: "/", element: <LandingPlaceholder /> },
+      { path: "/app", element: <AppSoon /> },
+      { path: "/docs", element: <DocsPlaceholder /> },
+      { path: "/docs/*", element: <DocsPlaceholder /> },
+      { path: "*", element: <NotFound /> },
+    ],
+  },
 ];
