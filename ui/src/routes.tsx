@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { Layout } from "./components/Layout";
 import { AppSoon } from "./pages/AppSoon";
 import { Landing } from "./pages/Landing";
+import { DocsPage } from "./docs/DocsPage";
 
 function NotFound() {
   return (
@@ -15,22 +16,14 @@ function NotFound() {
   );
 }
 
-function DocsPlaceholder() {
-  return (
-    <main className="container">
-      <h1>Docs</h1>
-    </main>
-  );
-}
-
 export const routes: RouteObject[] = [
   {
     element: <Layout />,
     children: [
       { path: "/", element: <Landing /> },
       { path: "/app", element: <AppSoon /> },
-      { path: "/docs", element: <DocsPlaceholder /> },
-      { path: "/docs/*", element: <DocsPlaceholder /> },
+      { path: "/docs", element: <DocsPage /> },
+      { path: "/docs/*", element: <DocsPage /> },
       { path: "*", element: <NotFound /> },
     ],
   },
