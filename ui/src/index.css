@@ -206,8 +206,14 @@ pre,
   flex-direction: column;
   align-items: center;
   gap: 20px;
+  margin: 0 16px 16px;
   padding: 72px 24px 56px;
   text-align: center;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background-color: var(--bg);
+  background-image: radial-gradient(var(--line) 1px, transparent 1px);
+  background-size: 22px 22px;
 }
 
 .hero h1 {
@@ -314,9 +320,11 @@ pre,
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: 16px;
-  padding: 32px 24px;
-  border-top: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
+  margin: 0 16px 16px;
+  padding: 24px 32px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--soft);
 }
 
 .stat {
@@ -336,26 +344,25 @@ pre,
   color: var(--muted);
 }
 
-.bento-section,
-.how,
-.public-callout,
-.dev-strip {
-  padding: 56px 24px;
+.band {
+  margin: 0 16px 16px;
+  padding: 48px 32px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--bg);
 }
 
-.bento-head {
+.band-head {
   display: grid;
   gap: 12px;
-  max-width: 520px;
-  margin-bottom: 32px;
+  max-width: 560px;
+  margin-bottom: 28px;
 }
 
-.bento-head h2,
-.how h2,
-.public-callout h2,
+.band h2,
 .dev-strip h2 {
   margin: 0;
-  font-size: clamp(28px, 4vw, 40px);
+  font-size: clamp(26px, 3.6vw, 38px);
   font-weight: 300;
 }
 
@@ -364,19 +371,39 @@ pre,
   color: var(--accent);
 }
 
-.bento {
+.compare,
+.roles {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
   gap: 16px;
 }
 
-.bento .card h3 {
-  margin: 0 0 8px;
+.roles {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.panel {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  padding: 22px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--soft);
+}
+
+.panel-accent {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+}
+
+.panel h3 {
+  margin: 0;
   font-size: 20px;
 }
 
-.bento .card p,
-.public-callout p,
+.panel p,
+.band p,
 .dev-strip p {
   margin: 0;
   color: var(--muted);
@@ -385,16 +412,11 @@ pre,
 
 .steps {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 24px;
-  margin: 24px 0 0;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 16px;
+  margin: 0;
   padding: 0;
   list-style: none;
-}
-
-.steps li {
-  display: grid;
-  gap: 6px;
 }
 
 .step-n {
@@ -403,20 +425,40 @@ pre,
   display: grid;
   place-items: center;
   border-radius: 50%;
-  background: var(--soft);
+  background: var(--accent);
+  color: #fff;
   font-size: 13px;
 }
 
-.steps p {
-  margin: 0;
-  color: var(--muted);
+.truth {
+  width: 100%;
+  margin-bottom: 16px;
+  border-collapse: collapse;
   font-size: 14px;
 }
 
-.public-callout {
-  display: grid;
+.truth th,
+.truth td {
+  padding: 12px 8px;
+  border-top: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.truth th {
+  width: 45%;
+  font-weight: 500;
+}
+
+.truth td {
+  color: var(--muted);
+}
+
+.hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: 12px;
-  background: var(--soft);
 }
 
 .dev-strip {
@@ -425,6 +467,23 @@ pre,
   align-items: center;
   justify-content: space-between;
   gap: 24px;
+}
+
+.dev-strip > div:first-child {
+  display: grid;
+  gap: 10px;
+}
+
+@media (max-width: 800px) {
+  .compare,
+  .roles,
+  .steps {
+    grid-template-columns: 1fr;
+  }
+  .band {
+    margin: 0 8px 12px;
+    padding: 32px 18px;
+  }
 }
 
 .dev-strip code {

@@ -93,6 +93,25 @@ forge verify-contract <VAULT_ADDR> src/ConfidentialDealVault.sol:ConfidentialDea
 - Scoped views remove term keys by role: `redactedFieldsForActor` applies to the actor, and `redactedFieldsForObserver` applies to observers and approvers. The originator sees every term. Each leg's amount is returned to every role that can see the leg. The stealth envelope goes only to the actor.
 - Scoped views limit what each authenticated caller sees. They are access control, not cryptography. Chain observers are not covered by scoped views.
 
+## Privacy model and roadmap
+
+Charta has three privacy layers, and they differ in strength.
+
+1. **Chain observers, confidential transfers.** Cryptographic. After a deal is funded, a JoinSplit transfer shows only note commitments, ciphertext, and a PLONK proof. Amounts and output recipients are hidden. Notes made and proved in the browser never reach the API.
+2. **Chain observers, funding and payouts.** Not hidden. The funded total, claim payouts, and withdrawals show their amounts and addresses on the token contract. Each spend also reveals which note it consumes, so spends inside one deal can be linked.
+3. **Roles inside an API deal.** Access control, not cryptography. The API stores deal fields in plaintext and filters them per role. The operator can read them, and a bug in the API could expose them. The contracts still stop the API from moving funds: claims need an on-chain mandate, an approval of the exact transfer, and a valid proof. It can censor or delay a relay.
+
+A shielded pool would close the gaps in layer 2 and the spend-authority gap. It is one shared set of notes under a single Merkle root, where a spend proves that it consumes some note in the tree without saying which one.
+
+Roadmap, not built:
+- A shared note tree, so spends are unlinkable and anonymity sets grow with use.
+- An owner key inside the circuits, so only a note's recipient can spend it and the sender no longer can.
+- Optional viewing keys, so one party's notes can be shown to an auditor.
+- Relayed withdrawals, so gas payment does not link wallets.
+- Poseidon commitments for API-created legs, so API deals can use confidential transfers.
+
+Entry and exit amounts stay public even in a pool unless deposits use fixed denominations or batching. Each roadmap item needs new circuits or contracts and a security review first.
+
 ## Trusted setup
 - PLONK keys come from the public Perpetual Powers of Tau: the PSE power-15 file `ppot_0080_15.ptau` (sha256 `4a8eb5a754ed4710d6ad603c2e1a89c72325a448e4474f8694d2c71c7c272f3d`).
 - No single-operator ceremony is on the live path.

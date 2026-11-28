@@ -31,3 +31,22 @@ Scoped views remove term keys by role. The originator sees every term. Each leg'
 
 - The PLONK keys come from the public Perpetual Powers of Tau ceremony (PSE power 15). There is no single-operator trusted setup on the live path.
 - Spend ownership of a note is not enforced by the circuit. This is a documented residual risk.
+
+## Privacy model and roadmap
+
+Charta has three privacy layers, and they differ in strength.
+
+1. **Chain observers, confidential transfers.** Cryptographic. After a deal is funded, a JoinSplit transfer shows only note commitments, ciphertext, and a PLONK proof. Amounts and output recipients are hidden. Notes made and proved in the browser never reach the API.
+2. **Chain observers, funding and payouts.** Not hidden. The funded total, claim payouts, and withdrawals show their amounts and addresses on the token contract. Each spend also reveals which note it consumes, so spends inside one deal can be linked.
+3. **Roles inside an API deal.** Access control, not cryptography. The API stores deal fields in plaintext and filters them per role. The operator can read them, and a bug in the API could expose them. The contracts still stop the API from moving funds: claims need an on-chain mandate, an approval of the exact transfer, and a valid proof. It can censor or delay a relay.
+
+A shielded pool would close the gaps in layer 2 and the spend-authority gap. It is one shared set of notes under a single Merkle root, where a spend proves that it consumes some note in the tree without saying which one.
+
+Roadmap, not built:
+- A shared note tree, so spends are unlinkable and anonymity sets grow with use.
+- An owner key inside the circuits, so only a note's recipient can spend it and the sender no longer can.
+- Optional viewing keys, so one party's notes can be shown to an auditor.
+- Relayed withdrawals, so gas payment does not link wallets.
+- Poseidon commitments for API-created legs, so API deals can use confidential transfers.
+
+Entry and exit amounts stay public even in a pool unless deposits use fixed denominations or batching. Each roadmap item needs new circuits or contracts and a security review first.
