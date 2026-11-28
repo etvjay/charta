@@ -2,6 +2,8 @@ import { Link } from "react-router-dom";
 import { Button } from "../components/Button";
 import { QieText } from "../components/QieText";
 import { RolePicker } from "./landing/RolePicker";
+import { Showcase } from "./landing/Showcase";
+import { Stage } from "./landing/Stage";
 import { Stats } from "./landing/Stats";
 
 const STEPS = [
@@ -24,15 +26,30 @@ const ROWS = [
   { what: "Confidential transfers: amounts inside a funded deal", who: "Hidden by zero-knowledge proofs, made in your browser" },
 ];
 
+function LockChip() {
+  return (
+    <span className="inline-chip" aria-hidden="true">
+      <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <rect x="5" y="11" width="14" height="9" rx="2" />
+        <path d="M8 11V8a4 4 0 018 0v3" />
+      </svg>
+    </span>
+  );
+}
+
 export function Landing() {
   return (
     <main>
       <section className="hero">
-        <span className="label">Payments for deals with more than two parties</span>
-        <h1>One deal. Each party sees only its part.</h1>
+        <span className="hero-badge">
+          <i aria-hidden="true" /> Multi-party deals on QIE
+        </span>
+        <h1>
+          One deal. Each party <LockChip /> sees only its part.
+        </h1>
         <p className="hero-sub">
-          Charta lets companies and AI agents settle a multi-party deal in <QieText>QUSDC</QieText> on QIE. The buyer, the supplier and
-          the auditor each get their own view, and every payment needs a signed approval.
+          Charta lets companies and AI agents settle one deal in <QieText>QUSDC</QieText>. The buyer, the supplier and the auditor each get
+          their own view, and every payment needs a signed approval.
         </p>
         <div className="hero-actions">
           <Button variant="dark" href="/app">
@@ -42,40 +59,21 @@ export function Landing() {
             Read the docs
           </Button>
         </div>
+      </section>
+      <Stage>
         <RolePicker />
-      </section>
+      </Stage>
+      <Stats />
+      <Showcase />
 
-      <section className="band" id="why">
-        <div className="band-head">
-          <span className="label">The problem</span>
-          <h2>A shared payment shows everyone everything</h2>
-        </div>
-        <div className="compare">
-          <article className="panel">
-            <h3>Without Charta</h3>
-            <p>
-              One payment for a deal exposes prices and partners to everyone involved. Splitting it into separate payments hides them, but
-              you lose a single record of the deal.
-            </p>
-          </article>
-          <article className="panel panel-accent">
-            <h3>With Charta</h3>
-            <p>
-              One deal sheet and one funding transaction. Each party reads only its legs. Payments settle on chain with approvals and
-              receipts.
-            </p>
-          </article>
-        </div>
-      </section>
-
-      <section className="band" id="how">
-        <div className="band-head">
+      <section className="section" id="how">
+        <div className="section-head">
           <span className="label">How it works</span>
           <h2>From deal sheet to receipt in four steps</h2>
         </div>
         <ol className="steps">
           {STEPS.map((s) => (
-            <li key={s.n} className="panel">
+            <li key={s.n} className="tile">
               <span className="step-n">{s.n}</span>
               <strong>{s.title}</strong>
               <p>{s.body}</p>
@@ -84,14 +82,14 @@ export function Landing() {
         </ol>
       </section>
 
-      <section className="band">
-        <div className="band-head">
+      <section className="section">
+        <div className="section-head">
           <span className="label">Who it is for</span>
           <h2>Three roles, three views</h2>
         </div>
         <div className="roles">
           {AUDIENCE.map((a) => (
-            <article key={a.who} className="panel">
+            <article key={a.who} className="tile">
               <h3>{a.who}</h3>
               <p>{a.what}</p>
             </article>
@@ -99,8 +97,8 @@ export function Landing() {
         </div>
       </section>
 
-      <section className="band public-callout">
-        <div className="band-head">
+      <section className="section public-callout">
+        <div className="section-head">
           <span className="label">What is public</span>
           <h2>What stays private, and what does not</h2>
         </div>
@@ -115,12 +113,12 @@ export function Landing() {
             ))}
           </tbody>
         </table>
-        <p>
+        <p className="section-note">
           Claim payouts are public. <Link to="/docs/concepts/public-vs-private">Read the full list</Link>.
         </p>
       </section>
 
-      <section className="band dev-strip">
+      <section className="section dev-strip">
         <div>
           <span className="label">For developers</span>
           <h2>Build with it</h2>
@@ -136,7 +134,6 @@ export function Landing() {
           </Button>
         </div>
       </section>
-      <Stats />
     </main>
   );
 }

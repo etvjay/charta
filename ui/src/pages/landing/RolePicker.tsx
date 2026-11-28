@@ -37,6 +37,7 @@ export function RolePicker() {
   return (
     <div className="role-picker">
       <div role="radiogroup" aria-label="View the deal as" className="role-radios" onKeyDown={onKeyDown}>
+        <span className="role-radios-label">View the deal as</span>
         {ROLE_ORDER.map((id) => (
           <button
             key={id}
