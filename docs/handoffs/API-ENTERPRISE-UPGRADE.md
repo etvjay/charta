@@ -1,3 +1,5 @@
+> **Superseded** on 2026-11-28: approvals are per transfer, the non-ZK split was removed, and the proofs are PLONK. Kept as a historical record.
+
 # Handoff: Enterprise Business API Upgrade
 
 ## Summary of Changes

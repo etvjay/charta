@@ -1,3 +1,6 @@
+> **Superseded** on 2026-11-28: approvals are per transfer, the non-ZK split was removed, and the proofs are PLONK. Kept as a historical record.
+> The current deployment is in [`TESTNET-1983-REDEPLOY-2026-11-28.md`](TESTNET-1983-REDEPLOY-2026-11-28.md). This record describes the superseded deployment.
+
 # Handoff Record — QIE Testnet (`1983`) Live Deployment & Blockscout Verification
 
 **Timestamp:** 2026-11-26T19:29Z  

@@ -1,5 +1,11 @@
 # Handoff: `@qie/scoped-deal-sdk` TypeScript Business SDK
 
+## Update: body-hash signing, dealSalt, PLONK helpers
+- Request signing follows the body-hash rule. The signed message is `QIE-DEAL-API:METHOD:pathWithQuery:timestamp:nonce:bodySha256`, where `bodySha256` is the hex SHA-256 of the exact bytes sent. The client serializes the body once, hashes those bytes, and sends the same bytes.
+- New exports: `computeDealId(creator, dealSalt)`, `randomDealSalt()`, and `encodePlonkProof(proof, publicSignals)`. The last returns the 768-byte `abi.encode(uint256[24])` proof and bytes32 public inputs.
+- `createDeal` and `createDealFromPain001` accept an optional `dealSalt`. Responses are typed as `CreateDealResponse` (`dealId`, `dealIdBytes32`, `dealSalt`).
+- Tests: `sdk/test/unit.test.ts` covers the deal id vector, salt generation, PLONK word order, signing over the exact body bytes, and `dealSalt` passthrough. `sdk/test/sdk.test.ts` derives the dealId with `computeDealId`.
+
 ## Summary of Changes
 Created `/home/ubuntu/qie/sdk/` (`@qie/scoped-deal-sdk`) providing a typed Node/TypeScript client and cryptographic helpers for enterprise ERPs and counterparty integrations:
 

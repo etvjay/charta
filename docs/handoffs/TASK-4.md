@@ -18,7 +18,7 @@
 - `RT-001` (CRITICAL): Composite `idempotency_keys` PK `(actor_address, method, path, idempotency_key)` + canonical JSON hashing.
 - `RT-002` (WARNING): Non-custodial EC point addition in `stealth.ts`.
 - `RT-003` (WARNING): Duplicate `legIndex` returns `400`; `EVM_ADDRESS_SCHEMA` enforced on `observerAddresses` and `approverAddresses`.
-- `RT-004` (WARNING): `x-auth-nonce` replay cache + full `req.url` in signed challenge.
+- `RT-004` (WARNING): `x-auth-nonce` replay cache + full `req.url` in signed challenge. Superseded: the signed message now also covers `bodySha256` (the SHA-256 of the exact body bytes) and uses an uppercase method. See `docs/handoffs/SDK.md`.
 - `RT-005` (SUGGESTION): Added tests for `1e18` rejection, `OBSERVER` redaction, expired timestamp, nonce replay, and cross-caller idempotency.
 
 ## 3. Evidence Executed

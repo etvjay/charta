@@ -1,0 +1,56 @@
+# Residual Risks and Open Decisions, 2026-11-28
+
+Status: local commits only; nothing pushed. This record lists what remains open after the 2026-11-28 security hardening, trusted-setup, Postgres, and Testnet 1983 redeploy work. Read it with [`AGENT-HANDOFF.md`](AGENT-HANDOFF.md), [`TESTNET-1983-REDEPLOY-2026-11-28.md`](TESTNET-1983-REDEPLOY-2026-11-28.md), and [`docs/superpowers/plans/2026-11-28-security-hardening.md`](../superpowers/plans/2026-11-28-security-hardening.md).
+
+*Accepted* items are design limits that are disclosed, not fixed. *Deferred* items are planned work that is not in this release. The limits that users see are listed in [`README.md`](../../README.md) under "Known limits"; this record does not repeat them.
+
+## 1. Trust and cryptography
+- **Trusted setup.** PLONK keys come from the public PSE Perpetual Powers of Tau, `ppot_0080_15.ptau` (sha256 `4a8eb5a754ed4710d6ad603c2e1a89c72325a448e4474f8694d2c71c7c272f3d`). The snarkjs transcript check passed. Trust now rests on that public ceremony. PLONK needs no circuit-specific ceremony.
+- **Spend authority is not bound to an owner-held secret (accepted; deferred).** The JoinSplit and claim circuits take `inSecret` and `stealthSecret` as free witnesses. Nothing on-chain ties a note to a key that only its recipient holds, so whoever knows a note's opening can spend it. Fixing this needs new circuits, which are planned after the deadline.
+- **Approvers see only a transfer digest.** An approver who must check amounts needs the openings from the party that built the transfer, shared off chain. Approve only the exact transfer you checked.
+- **Claim payouts are public.** The amount and the stealth destination appear in the ERC-20 `Transfer` log and in `ConfidentialReceiptAnchored`. Only the JoinSplit hides amounts and output recipients.
+- **Demo JoinSplit values are fixed.** `scripts/testnet-joinsplit-e2e.mjs` sets `inSecret` to a constant (`555666777888n`). These values are for demos only. Do not reuse them.
+
+## 2. Contracts
+- **Immutable verifiers.** The vault has no setters. A verifier bug needs a new vault deployment and a migration of deals.
+- **Signer slots.** A leg holds up to 16 live signers across all its transfers (`MAX_LEG_SIGNERS`). A slot frees when its signer's mandate is revoked, expires, or stops covering the leg. When all 16 slots are live, a new signer is rejected (`TooManyLegSigners`). Re-granting a mandate after a revoke or expiry invalidates that signer's earlier approvals.
+- **Compiler and lint output.** The snarkjs verifiers emit unused-parameter warnings, as the README notes. `forge lint` flags `block.timestamp` comparisons (expected for expiries) and an `incorrect-shift` note on `1 << legIndex`. A scratch test showed that the shift gives the right bit for leg 9 and leg 200, so the note is not a bug.
+
+## 3. API and data
+- **PostgreSQL coverage.** `npm run test:pg` passes the full suite (363/363) on embedded PostgreSQL 17. That server is for development and tests. It is not a managed production database, and no production sizing or failover test has been run. `embedded-postgres` is a beta dev dependency.
+- **Multi-process races (accepted).** Two API processes polling the same deal can race in `refreshLegState`. The chain-poll busy flag is per process. Until this is fixed, run one API process per database.
+- **Chain reads.** Each poll reads the vault for every leg of every funded or partly settled deal, and for each transfer's approval count. The reads are not batched, so each poll makes many RPC calls.
+- **Relay precheck (accepted).** The relayer simulates a call before it sends it. A narrow race remains between the check and the send. Per-actor relay budgets are deferred.
+- **QIE ID verification.** Verify keeps the first verification time (`COALESCE`), so a repeated or concurrent verify call does not move it. Only addresses in `QIE_VERIFIER_ADDRESSES` can verify. The route writes a `BUSINESS_VERIFIED` audit row after each successful verify. Refused attempts (wrong caller or self-verify) are not audited.
+- **Webhook cap and DNS timeout.** The cap of 10 active webhooks per owner (`MAX_ACTIVE_WEBHOOKS_PER_OWNER`) and the 3-second DNS lookup timeout (`DNS_LOOKUP_TIMEOUT_MS`) are enforced in code. The SQLite and Postgres runs both cover them.
+- **x402.** The shipped server builds no x402 config, so `/api/x402/deals` returns 503. The route is tested but not live. Payment reservations depend on the server clock. The protocol now binds the resource to the request body (URL plus body SHA-256) and requires a payer signature, so clients must update.
+- **`TRUST_PROXY`.** Off by default. When set, use an explicit allowlist of proxy addresses.
+- **QIEDEX.** An upstream timeout after 5 seconds returns 503. The quote response no longer includes `tokenIn` or `tokenOut`.
+- **Relayer estimate errors.** A reverting estimate returns 422. Other estimate failures return 503.
+- **Dependencies.** `npm audit --omit=dev --audit-level=moderate` on `api/` reports 15 low advisories, all in the ethers v5 chain, circomlibjs, and elliptic. None are moderate or higher. That run covers the production tree only, not dev tools such as vitest.
+- **Client-facing changes (breaking):**
+  - A leg whose `actorQieId` is unregistered or unverified returns `400`, on both the JSON and pain.001 routes. On x402 the payer gets only `400 Invalid deal legs`, and the payment is released.
+  - A QIE ID establishment race returns `409`. Self-verification returns `403`.
+  - Deals are capped at 255 legs. A pain.001 file with more legs returns `400`.
+  - The x402 protocol changed (see above). The QIEDEX quote shape changed. Relayer estimate failures now return 503 or 422, as above.
+  - `dist/` must be rebuilt after pulling.
+
+## 4. Testnet and operations
+- **Blockscout.** The 2026-11-28 redeploy is not verified, and its sources are not published. Publishing needs the user's approval.
+- **Live script timing.** The API applies only blocks at least `CHAIN_CONFIRMATIONS` deep (default 12). The TypeScript rehearsals in `api/scripts/` wait for that depth. `scripts/testnet-e2e.mjs` and `scripts/testnet-joinsplit-e2e.mjs` do not, so a read right after a funding transaction can miss it. Both passed live on 2026-11-28.
+- **Superseded deployments.** Data on the 2026-11-26 deployments does not carry over. Re-verify any payout recorded there against the current vault.
+- **Mainnet `1990`.** Not deployed. The deployer held 0 QIE at the 2026-11-28 check. No mainnet transaction is planned until the user approves a funded plan.
+- **Demo UI (`ui/`).** Static mock data. It does not call the API or the vault. Its only chain access is the browser wallet. It still shows M-of-N wording and has not been updated for per-transfer approvals. It is off limits under the "do not touch ui" rule.
+- **Not addressed in this work:** Dockerfile and CI configuration (the repo has neither), and hosting of the live demo.
+- **SDK and MCP on npm.** This work did not publish either package.
+- **Demo output.** `scripts/demo-e2e.mjs` runs `forge script --broadcast`, which writes to `contracts/broadcast/`. That folder is gitignored.
+
+## 5. Open decisions
+1. **Mainnet funding.** The deployer needs QIE on `1990` before any mainnet deployment. Ask before any mainnet transaction.
+2. **Blockscout verification of the 1983 redeploy.** Publishes the sources on the public explorer. Approve or skip.
+3. **Owner-held secret for spends.** Needs new circuits. Deferred until after the deadline.
+4. **Poseidon commitments for API legs.** Would let the JoinSplit relay work for API-created deals. Not started.
+5. **JoinSplit relay for API-created deals.** Off (409). This is the current policy; confirm it.
+6. **QIEDEX network errors.** Currently return 503. Confirm.
+7. **Refused verify attempts.** They are not audited. Decide whether to log them. This is a small change that needs tests.
+8. **x402.** The shipped server does not enable it. Decide whether to wire it before launch or keep it off.

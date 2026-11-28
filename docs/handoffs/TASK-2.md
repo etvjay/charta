@@ -1,3 +1,5 @@
+> **Superseded** on 2026-11-28: approvals are per transfer, the non-ZK split was removed, and the proofs are PLONK. Kept as a historical record.
+
 # Handoff Record — Task 2: Scoped Authority, M-of-N Approvals & Hybrid Confidential Settlement
 
 **Timestamp:** 2026-11-26T17:35Z  

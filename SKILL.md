@@ -106,6 +106,16 @@ forge verify-contract "$CONTRACT" src/Contract.sol:Contract \
 
 ---
 
+## 5a. Charta Deal Integration Rules
+
+- **DealId and salt:** `dealId = computeDealId(originator, dealSalt)`, which is `bytes32(uint256(keccak256(abi.encode(creator, salt))) >> 3)`. The vault reverts with `InvalidDealId` otherwise. The Business API returns `dealSalt` and `dealIdBytes32`; pass both to `createAndFundDeal`. Do not use `keccak256(dealIdString)`.
+- **Request signing:** EIP-191 over `QIE-DEAL-API:METHOD:pathWithQuery:timestamp:nonce:bodySha256`. The body hash covers the exact bytes sent.
+- **ZK proofs:** PLONK only, via snarkjs `plonk.fullProve`. The proof is `abi.encode(uint256[24])` (768 bytes). Groth16 is removed.
+- **Vault wiring:** the verifier adapters are constructor arguments `(token, zkDealVerifier, joinSplitVerifier)`. There are no `setZKVerifier` or `setJoinSplitVerifier` setters.
+- **Testnet addresses:** these change on each redeploy. Pass the current ones as `CHARTA_VAULT_ADDRESS` and `CHARTA_QUSDC_ADDRESS`. Do not reuse addresses from older scripts.
+
+---
+
 ## 6. QIE Hackathon 3.0 Submission & Anti-Abuse Gates
 
 - **Deadline:** **23:59 CET, Nov 30, 2026** (Mainnet `1990` deployment mandatory; testnet-only submissions are ineligible despite stale quickstart text).

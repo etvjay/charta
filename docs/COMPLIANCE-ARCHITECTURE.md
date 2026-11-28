@@ -13,7 +13,7 @@ Charta reconciles **commercial confidentiality** (counterparties cannot see each
 
 2. **On-Chain Scoped Authority (`ConfidentialDealVault.sol`)**
    - Every mandate binds `(dealId, actor, legMask, maxAmount, expiresAt, revoked)`.
-   - High-value legs enforce `M-of-N` multi-approver thresholds before settlement unlocks.
+   - Legs enforce per-transfer approval thresholds on chain. Each approver calls `approveTransfer` for one exact transfer digest, and a transfer executes only after its digest reaches the leg threshold.
    - Originators can revoke mandates on-chain instantaneously (`revokeMandate`) prior to settlement.
 
 3. **Append-Only Audit Trail (`audit_events`)**

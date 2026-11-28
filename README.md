@@ -1,20 +1,21 @@
-# Charta — Zero-Leakage Multiparty Deal Settlement on QIE
+# Charta — Confidential Multiparty Deal Settlement on QIE
 
 **Confidential multiparty deal sheets on one shared transaction.**
 
 Built for **QIE Hackathon 3.0 (Mainnet Edition)** — **Commerce & Real World** / **DeFi & Financial Infrastructure**.
 
-Coordinate multi-party B2B deals on **one shared transaction** without leaking margins, unit prices, or unrelated legs to the wrong counterparty.
+Coordinate multi-party B2B deals on **one shared transaction**. Scoped API views keep margins, unit prices, and unrelated legs away from counterparties who should not see them. Chain observers are not covered by scoped views. See [What is public](#what-is-public).
 
 ## Architecture
 - **`contracts/` (Foundry, `solc 0.8.24`, `evm_version = "paris"`, no `PUSH0`):**
-  - [`ConfidentialDealVault.sol`](contracts/src/ConfidentialDealVault.sol) — One-tx 6-decimal QUSDC deal funding, opaque note commitments & nullifiers, scoped `AuthorityMandate` (leg bitmask, spending cap, expiry, instant `revokeMandate`), optional per-leg `M-of-N` approvals, ERC-5564-style stealth claims (`claimToStealth`), internal note splits (`transferConfidentialNote`), and pluggable `IZKVerifier` (`claimWithZKProof`).
+  - [`ConfidentialDealVault.sol`](contracts/src/ConfidentialDealVault.sol) — One-tx 6-decimal QUSDC deal funding, opaque leg commitments & nullifiers, scoped `AuthorityMandate` (leg bitmask, spending cap, expiry, instant `revokeMandate`), per-transfer approvals (`approveTransfer`: each approval covers one exact transfer digest, and distinct signers per leg are capped at 16), ERC-5564-style stealth claims (`claimToStealth`, `claimToStealthBySig`), a 1-in-2-out confidential JoinSplit (`transferConfidentialNoteWithZKProof`), and `claimWithZKProof`. Proofs are PLONK, verified by immutable verifier contracts passed to the constructor.
 - **`api/` (Fastify + TypeScript + `node:sqlite`):**
   - Dual-factor auth (`x-api-key` + EIP-191 wallet signature + `x-auth-nonce` replay cache).
   - Scoped subtransaction views (`GET /api/deals/:id/view`) with role-based **field-level redaction**.
   - Non-custodial ECDH stealth address derivation (`src/crypto/stealth.ts`) & Merkle inclusion proofs (`src/crypto/merkle.ts`).
   - Scoped verifiable receipts (`GET /api/deals/:id/receipt`) in JSON and ISO 20022 `camt.054.001.08` XML.
   - Optional QIE Pass HMAC adapter & Mainnet QIEDEX `QIE -> QUSDC` swap quote adapter.
+  - API-created deals are payout-only. See [Known limits](#known-limits).
 - **`ui/` (Vite + React + TypeScript):**
   - EIP-6963 (`me.qiewallet` / `window.qie`) QIE Wallet integration + 3-party scoped view inspector.
 
@@ -43,6 +44,9 @@ npm run build
 ```
 
 ### 4. Deploy & Verify on QIE (Testnet `1983` -> Mainnet `1990`)
+
+The vault's constructor takes the settlement token and two adapter contracts: `ZKDealVerifierAdapter` (deal claims) and `JoinSplitVerifierAdapter` (JoinSplit). Each adapter wraps one immutable PLONK verifier.
+
 ```bash
 # Import an encrypted deployer key (never commit raw private keys)
 cast wallet import qie-deployer --interactive
@@ -56,7 +60,7 @@ forge script script/DeployQIE.s.sol:DeployQIE \
 # Verify on Blockscout (Testnet)
 forge verify-contract <VAULT_ADDR> src/ConfidentialDealVault.sol:ConfidentialDealVault \
   --chain-id 1983 --verifier blockscout --verifier-url https://testnet.qie.digital/api/ \
-  --constructor-args "$(cast abi-encode 'constructor(address)' <MOCK_QUSDC_ADDR>)" --watch
+  --constructor-args "$(cast abi-encode 'constructor(address,address,address)' <MOCK_QUSDC_ADDR> <ZK_DEAL_ADAPTER_ADDR> <JOINSPLIT_ADAPTER_ADDR>)" --watch
 
 # Deploy to QIE Mainnet (1990) with official QUSDC (0x3F43DA82eC9A4f5285F10FaF1F26EcA7319E5DA5)
 forge script script/DeployQIE.s.sol:DeployQIE \
@@ -66,11 +70,55 @@ forge script script/DeployQIE.s.sol:DeployQIE \
 # Verify on Blockscout (Mainnet)
 forge verify-contract <VAULT_ADDR> src/ConfidentialDealVault.sol:ConfidentialDealVault \
   --chain-id 1990 --verifier blockscout --verifier-url https://mainnet.qie.digital/api/ \
-  --constructor-args "$(cast abi-encode 'constructor(address)' 0x3F43DA82eC9A4f5285F10FaF1F26EcA7319E5DA5)" --watch
+  --constructor-args "$(cast abi-encode 'constructor(address,address,address)' 0x3F43DA82eC9A4f5285F10FaF1F26EcA7319E5DA5 <ZK_DEAL_ADAPTER_ADDR> <JOINSPLIT_ADAPTER_ADDR>)" --watch
 ```
 
-## Live Testnet (`1983`) Deployment (Blockscout Verified)
-- **`MockQUSDC` (Testnet Only, 6 dec):** `0xc50fEcd59F93458C296103aE69c8Ef88737e2586`
-- **`ConfidentialDealVault`:** `0xcF3b8e9B837D4dDb49eBC0f5aFD2597f0a4f5097`
-- **`Groth16Verifier`:** `0x9DD950E5982E8baa0A09A212135C99eb6225e24D`
-- **`ZKDealVerifierAdapter`:** `0x0DF2bb94d8F079514c37a736D1b7AbE75D3Fc03C`
+## What is public
+
+**Public on chain:**
+- Deal existence and `dealId`, the originator, expiry, and funded total (`DealFunded`).
+- Leg count, approval thresholds, `dealRoot`, and leg commitments (hashes).
+- Mandates: grantee address, leg bitmask, cap, and expiry (`MandateGranted`). Revocations (`MandateRevoked`).
+- Approvals: approver address, transfer digest, and approval count (`TransferApproved`).
+- Spent nullifiers (`NoteSpent`) and refunds (`DealRefunded`, with the amount).
+- Claim payouts: the amount and the stealth destination appear in the ERC-20 `Transfer`. `ConfidentialReceiptAnchored` carries the amount and nullifier.
+- Encrypted output notes of a JoinSplit (`EncryptedNoteCreated`). Only their recipients can read them.
+
+**Hidden from chain observers:**
+- Amounts and output recipients of JoinSplit transfers.
+- An approver sees only a transfer digest. An approver who must check amounts needs the openings from the party that built the transfer, shared off chain.
+
+**Off chain (API operator):**
+- The API operator stores the deal records needed for scoped views and receipts, and it can read the fields it stores. Stored in plaintext: the deal's total amount; for each leg, the title, amount, terms (key/value pairs), actor, observer, and approver addresses, actor QIE ID, actor spending public key, redaction lists, and the stealth envelope (stealth address, ephemeral public key, salt, commitment, nullifier). An `encryptedTermsBlob` is stored as sent.
+- Scoped views remove term keys by role: `redactedFieldsForActor` applies to the actor, and `redactedFieldsForObserver` applies to observers and approvers. The originator sees every term. Each leg's amount is returned to every role that can see the leg. The stealth envelope goes only to the actor.
+- Scoped views limit what each authenticated caller sees. They are access control, not cryptography. Chain observers are not covered by scoped views.
+
+## Trusted setup
+- PLONK keys come from the public Perpetual Powers of Tau: the PSE power-15 file `ppot_0080_15.ptau` (sha256 `4a8eb5a754ed4710d6ad603c2e1a89c72325a448e4474f8694d2c71c7c272f3d`).
+- No single-operator ceremony is on the live path.
+- Transcript verification with snarkjs: **verification pending.**
+
+## Licensing
+- Project code is MIT (see [LICENSE](LICENSE), copyright holder "Charta contributors").
+- [`contracts/src/verifiers/JoinSplitPlonkVerifier.sol`](contracts/src/verifiers/JoinSplitPlonkVerifier.sol) and [`contracts/src/verifiers/DealClaimPlonkVerifier.sol`](contracts/src/verifiers/DealClaimPlonkVerifier.sol) are generated by snarkjs and carry the **GPL-3.0** header. These two files are GPL-3.0.
+
+## Known limits
+- API-created legs use keccak256 commitments, which the circuits cannot verify. `POST /api/deals/:id/joinsplit` returns `409` while the relay is disabled, for every deal, and the relayer is never called.
+- API deals are payout-only: `claimToStealthBySig` pays a public amount to a stealth address. Confidential splits need ZK-native deals with Poseidon commitments, created outside the API. See [`scripts/demo-joinsplit-e2e.mjs`](scripts/demo-joinsplit-e2e.mjs) for that flow.
+- A leg lists up to 16 signers. A signer whose mandate is revoked or expired no longer counts for the leg, so a new signer can take its slot. A leg full of live signers rejects a new signer.
+- Mandate spending caps (`maxAmount`) apply to claims only. JoinSplit amounts are private, so the vault cannot check them against a cap. JoinSplit spends are gated by the leg threshold of approvals for their exact outputs.
+- An approver must check the exact transfer before approving.
+- Generated PLONK verifiers emit unused-parameter compiler warnings. There is no behavior change.
+- Production audit: after the `ws` override, there are no high or moderate findings. 15 low-severity advisories remain in the ethers v5 dependency chain.
+
+## Testnet (`1983`) Deployment
+Deployed 2026-11-28 from [`contracts/script/DeployQIE.s.sol`](contracts/script/DeployQIE.s.sol) with the PLONK verifiers. Pass the vault and token below as `CHARTA_VAULT_ADDRESS` and `CHARTA_QUSDC_ADDRESS`.
+- `MockQUSDC` (testnet only, 6 dec): `0xc20bf12dE2FfcAa6599937051F7e345C6C8f293b`
+- `ConfidentialDealVault`: `0xF72c9FaFabb8874269040FBb59b69FA685Eca365`
+- `DealClaimPlonkVerifier` `0xbC10F50a43af72c5e3742c104bbD2dbC15c3f5a0`, behind `ZKDealVerifierAdapter` `0xD5F4257b0be431433a9663e373E46adA2379da69`
+- `JoinSplitPlonkVerifier` `0xC06C2b507E14748601567160F3512CFDFcb74e5E`, behind `JoinSplitVerifierAdapter` `0xD0fB4a333aD37E77C555AAe215bf6f5AcB929769`
+
+Mainnet (`1990`) is not deployed yet.
+
+## Mainnet (`1990`) Deployment
+**Blocked.** The deployer has no QIE funds on Mainnet, so nothing is deployed to chain `1990` yet.
