@@ -1,0 +1,150 @@
+import { Contract, ZeroHash, isHexString, type Signer } from "ethers";
+import type { CreateDealResponse } from "../api/client";
+
+export interface ChainConfig {
+  chainId: number;
+  vault: string;
+  token: string;
+}
+
+type ContractFactory = (address: string, abi: readonly string[], signer: Signer) => unknown;
+const defaultFactory: ContractFactory = (address, abi, signer) => new Contract(address, abi, signer);
+
+const TOKEN_ABI = [
+  "function approve(address spender, uint256 amount) returns (bool)",
+  "function allowance(address owner, address spender) view returns (uint256)",
+] as const;
+
+const VAULT_ABI = [
+  "function createAndFundDeal(bytes32 dealId, bytes32 dealSalt, bytes32 dealRoot, uint256 totalAmount, uint64 expiresAt, bytes32[] commitments, uint8[] legThresholds)",
+  "function approveTransfer(bytes32 dealId, uint8 legIndex, bytes32 transferDigest)",
+] as const;
+
+interface TxLike {
+  hash: string;
+  wait(): Promise<unknown>;
+}
+interface TokenLike {
+  approve(spender: string, amount: bigint): Promise<TxLike>;
+  allowance(owner: string, spender: string): Promise<bigint>;
+}
+interface VaultLike {
+  createAndFundDeal(...args: unknown[]): Promise<TxLike>;
+  approveTransfer(dealId: string, legIndex: number, digest: string): Promise<TxLike>;
+}
+
+interface Common {
+  signer: Signer;
+  config: ChainConfig;
+  contractFactory?: ContractFactory;
+}
+
+export interface FundResult {
+  approveTxHash?: string;
+  fundTxHash: string;
+}
+
+/** Approves the vault for the deal total when needed, then funds. Both steps are wallet transactions. */
+export async function fundDeal({
+  signer,
+  config,
+  deal,
+  contractFactory = defaultFactory,
+}: Common & { deal: Partial<CreateDealResponse> }): Promise<FundResult> {
+  if (!deal.commitments?.length || deal.commitments.length !== deal.legThresholds?.length) {
+    throw new Error("The deal response is missing commitments or leg thresholds, so it cannot be funded.");
+  }
+  if (!deal.totalAmountBaseUnits || !/^\d+$/.test(deal.totalAmountBaseUnits)) {
+    throw new Error("The deal response is missing the total amount.");
+  }
+  if (!deal.dealIdBytes32 || !deal.dealSalt || !deal.dealRoot || typeof deal.expiresAt !== "number") {
+    throw new Error("The deal response is missing the deal id, salt, root, or expiry.");
+  }
+  const total = BigInt(deal.totalAmountBaseUnits);
+  const token = contractFactory(config.token, TOKEN_ABI, signer) as TokenLike;
+  const vault = contractFactory(config.vault, VAULT_ABI, signer) as VaultLike;
+
+  let approveTxHash: string | undefined;
+  const allowance = await token.allowance(await signer.getAddress(), config.vault);
+  if (allowance < total) {
+    const approveTx = await token.approve(config.vault, total);
+    await approveTx.wait();
+    approveTxHash = approveTx.hash;
+  }
+  const fundTx = await vault.createAndFundDeal(
+    deal.dealIdBytes32,
+    deal.dealSalt,
+    deal.dealRoot,
+    total,
+    deal.expiresAt,
+    deal.commitments,
+    deal.legThresholds
+  );
+  await fundTx.wait();
+  return { ...(approveTxHash ? { approveTxHash } : {}), fundTxHash: fundTx.hash };
+}
+
+export async function approveTransfer({
+  signer,
+  config,
+  dealIdBytes32,
+  legIndex,
+  transferDigest,
+  contractFactory = defaultFactory,
+}: Common & { dealIdBytes32: string; legIndex: number; transferDigest: string }): Promise<{ txHash: string }> {
+  if (!isHexString(transferDigest, 32) || transferDigest === ZeroHash) {
+    throw new Error("The transfer digest must be a non-zero 32-byte hex value.");
+  }
+  const vault = contractFactory(config.vault, VAULT_ABI, signer) as VaultLike;
+  const tx = await vault.approveTransfer(dealIdBytes32, legIndex, transferDigest);
+  await tx.wait();
+  return { txHash: tx.hash };
+}
+
+export const CLAIM_TYPES = {
+  ClaimToStealth: [
+    { name: "dealId", type: "bytes32" },
+    { name: "legIndex", type: "uint8" },
+    { name: "stealthAddress", type: "address" },
+    { name: "amount", type: "uint256" },
+    { name: "salt", type: "bytes32" },
+    { name: "actor", type: "address" },
+    { name: "deadline", type: "uint256" },
+  ],
+};
+
+export interface ClaimRequest {
+  dealIdBytes32: string;
+  legIndex: number;
+  stealthAddress: string;
+  amountBaseUnits: string;
+  salt: string;
+  deadline: number;
+}
+
+/** Signs the vault's EIP-712 claim. The API relays it, so the actor pays no gas. */
+export async function signClaim({
+  signer,
+  config,
+  claim,
+}: {
+  signer: Signer;
+  config: ChainConfig;
+  claim: ClaimRequest;
+}): Promise<{ signature: string; actor: string }> {
+  const actor = await signer.getAddress();
+  const signature = await signer.signTypedData(
+    { name: "ConfidentialDealVault", version: "1", chainId: config.chainId, verifyingContract: config.vault },
+    CLAIM_TYPES,
+    {
+      dealId: claim.dealIdBytes32,
+      legIndex: claim.legIndex,
+      stealthAddress: claim.stealthAddress,
+      amount: BigInt(claim.amountBaseUnits),
+      salt: claim.salt,
+      actor,
+      deadline: claim.deadline,
+    }
+  );
+  return { signature, actor };
+}

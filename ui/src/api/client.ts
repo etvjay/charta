@@ -41,6 +41,36 @@ export interface ScopedDealView {
   legs: ScopedLeg[];
 }
 
+/** Body of POST /api/deals. The UI passes the user's JSON through; the API validates it. */
+export interface CreateDealInput {
+  dealId: string;
+  dealSalt?: string;
+  expiresAt: number;
+  requireVerifiedKyc?: boolean;
+  legs: unknown[];
+}
+
+export interface CreateDealResponse {
+  dealId: string;
+  dealIdBytes32: string;
+  dealSalt: string;
+  dealRoot: string;
+  expiresAt?: number;
+  totalAmountBaseUnits?: string;
+  commitments: string[];
+  legThresholds: number[];
+  [key: string]: unknown;
+}
+
+export interface RelayClaimPayload {
+  legIndex: number;
+  stealthAddress: string;
+  amountBaseUnits: string;
+  salt: string;
+  deadline: number;
+  signature: string;
+}
+
 export class ChartaApiError extends Error {
   constructor(
     public readonly statusCode: number,
@@ -60,10 +90,10 @@ export class ChartaClient {
     this.fetchFn = config.fetchFn ?? ((...args) => fetch(...args));
   }
 
-  private async signedHeaders(method: string, pathWithQuery: string): Promise<Record<string, string>> {
+  private async signedHeaders(method: string, pathWithQuery: string, bodyText: string): Promise<Record<string, string>> {
     const timestamp = Date.now().toString();
     const nonce = hexlify(randomBytes(8));
-    const bodySha256 = sha256(toUtf8Bytes("")).slice(2);
+    const bodySha256 = sha256(toUtf8Bytes(bodyText)).slice(2);
     const message = `QIE-DEAL-API:${method}:${pathWithQuery}:${timestamp}:${nonce}:${bodySha256}`;
     return {
       "x-api-key": this.config.apiKey,
@@ -74,28 +104,46 @@ export class ChartaClient {
     };
   }
 
-  private async get<T>(pathWithQuery: string): Promise<T> {
-    const headers = await this.signedHeaders("GET", pathWithQuery);
+  private async request<T>(method: string, pathWithQuery: string, body?: unknown, idempotencyKey?: string): Promise<T> {
+    // Serialize once. The hash and the bytes sent are the same string.
+    const bodyText = body !== undefined ? JSON.stringify(body) : undefined;
+    const headers: Record<string, string> = {
+      ...(await this.signedHeaders(method, pathWithQuery, bodyText ?? "")),
+      ...(bodyText !== undefined ? { "content-type": "application/json" } : {}),
+      ...(idempotencyKey ? { "idempotency-key": idempotencyKey } : {}),
+    };
     let res: Response;
     try {
-      res = await this.fetchFn(`${this.baseUrl}${pathWithQuery}`, { method: "GET", headers });
+      res = await this.fetchFn(`${this.baseUrl}${pathWithQuery}`, { method, headers, body: bodyText });
     } catch {
       throw new ChartaApiError(0, "Could not reach the API. Check the URL and that the API allows this origin (CORS_ALLOWED_ORIGINS).");
     }
-    let body: unknown;
+    let payload: unknown;
     try {
-      body = await res.json();
+      payload = await res.json();
     } catch {
-      body = undefined;
+      payload = undefined;
     }
     if (!res.ok) {
-      const msg = (body as { error?: unknown } | undefined)?.error;
+      const msg = (payload as { error?: unknown } | undefined)?.error;
       throw new ChartaApiError(res.status, typeof msg === "string" ? msg : `Request failed (${res.status})`);
     }
-    return body as T;
+    return payload as T;
   }
 
   getView(dealId: string): Promise<ScopedDealView> {
-    return this.get(`/api/deals/${encodeURIComponent(dealId)}/view`);
+    return this.request("GET", `/api/deals/${encodeURIComponent(dealId)}/view`);
+  }
+
+  createDeal(input: CreateDealInput, idempotencyKey?: string): Promise<CreateDealResponse> {
+    return this.request("POST", "/api/deals", input, idempotencyKey);
+  }
+
+  relayClaim(dealId: string, payload: RelayClaimPayload): Promise<{ txHash: string }> {
+    return this.request("POST", `/api/deals/${encodeURIComponent(dealId)}/relay-claim`, payload);
+  }
+
+  getReceipt(dealId: string, legIndex: number): Promise<Record<string, unknown>> {
+    return this.request("GET", `/api/deals/${encodeURIComponent(dealId)}/receipt?legIndex=${legIndex}`);
   }
 }

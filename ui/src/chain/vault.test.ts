@@ -1,0 +1,87 @@
+// @vitest-environment node
+import { describe, expect, it, vi } from "vitest";
+import { Wallet, TypedDataEncoder, verifyTypedData, ZeroHash } from "ethers";
+import { approveTransfer, fundDeal, signClaim, CLAIM_TYPES } from "./vault";
+
+const cfg = { chainId: 1983, vault: "0x" + "aa".repeat(20), token: "0x" + "bb".repeat(20) };
+const fakeSigner = { getAddress: async () => "0x" + "cc".repeat(20) } as never;
+const deal = {
+  dealId: "d1",
+  dealIdBytes32: "0x" + "11".repeat(32),
+  dealSalt: "0x" + "22".repeat(32),
+  dealRoot: "0x" + "33".repeat(32),
+  totalAmountBaseUnits: "43500000",
+  expiresAt: 1900000000,
+  commitments: ["0x" + "44".repeat(32), "0x" + "55".repeat(32)],
+  legThresholds: [1, 2],
+};
+
+function fakeContracts() {
+  const calls: string[] = [];
+  const receipt = (hash: string) => ({ hash, wait: async () => ({ hash, status: 1 }) });
+  const token = { approve: vi.fn(async (...a: unknown[]) => { calls.push("approve"); void a; return receipt("0xapprove"); }), allowance: vi.fn(async () => 0n) };
+  const vaultC = {
+    createAndFundDeal: vi.fn(async (...a: unknown[]) => { calls.push("fund"); void a; return receipt("0xfund"); }),
+    approveTransfer: vi.fn(async () => receipt("0xapproved")),
+  };
+  const contractFactory = vi.fn((address: string) => (address === cfg.token ? token : vaultC));
+  return { calls, token, vaultC, contractFactory };
+}
+
+describe("fundDeal", () => {
+  it("approves the token for the vault total, then funds with the API response values", async () => {
+    const f = fakeContracts();
+    const out = await fundDeal({ signer: fakeSigner, config: cfg, deal, contractFactory: f.contractFactory as never });
+    expect(f.calls).toEqual(["approve", "fund"]);
+    expect(f.token.approve).toHaveBeenCalledWith(cfg.vault, 43500000n);
+    expect(f.vaultC.createAndFundDeal).toHaveBeenCalledWith(
+      deal.dealIdBytes32, deal.dealSalt, deal.dealRoot, 43500000n, 1900000000, deal.commitments, deal.legThresholds
+    );
+    expect(out).toEqual({ approveTxHash: "0xapprove", fundTxHash: "0xfund" });
+  });
+
+  it("skips approve when the allowance already covers the total", async () => {
+    const f = fakeContracts();
+    f.token.allowance.mockResolvedValue(50000000n);
+    const out = await fundDeal({ signer: fakeSigner, config: cfg, deal, contractFactory: f.contractFactory as never });
+    expect(f.calls).toEqual(["fund"]);
+    expect(out.approveTxHash).toBeUndefined();
+  });
+
+  it("rejects a response that lacks funding fields before any wallet call", async () => {
+    const f = fakeContracts();
+    await expect(fundDeal({ signer: fakeSigner, config: cfg, deal: { ...deal, commitments: [] }, contractFactory: f.contractFactory as never })).rejects.toThrow(/commitments/i);
+    await expect(fundDeal({ signer: fakeSigner, config: cfg, deal: { ...deal, totalAmountBaseUnits: undefined }, contractFactory: f.contractFactory as never })).rejects.toThrow(/total/i);
+    expect(f.calls).toEqual([]);
+  });
+});
+
+describe("approveTransfer", () => {
+  it("calls the vault and returns the tx hash", async () => {
+    const f = fakeContracts();
+    const digest = "0x" + "99".repeat(32);
+    const out = await approveTransfer({ signer: fakeSigner, config: cfg, dealIdBytes32: deal.dealIdBytes32, legIndex: 1, transferDigest: digest, contractFactory: f.contractFactory as never });
+    expect(f.vaultC.approveTransfer).toHaveBeenCalledWith(deal.dealIdBytes32, 1, digest);
+    expect(out).toEqual({ txHash: "0xapproved" });
+  });
+
+  it("refuses a zero or malformed digest", async () => {
+    const f = fakeContracts();
+    const base = { signer: fakeSigner, config: cfg, dealIdBytes32: deal.dealIdBytes32, legIndex: 0, contractFactory: f.contractFactory as never };
+    await expect(approveTransfer({ ...base, transferDigest: ZeroHash })).rejects.toThrow(/digest/i);
+    await expect(approveTransfer({ ...base, transferDigest: "0x12" })).rejects.toThrow(/digest/i);
+  });
+});
+
+describe("signClaim", () => {
+  it("signs the vault's ClaimToStealth typed data, recoverable to the actor", async () => {
+    const actor = Wallet.createRandom();
+    const claim = { dealIdBytes32: deal.dealIdBytes32, legIndex: 0, stealthAddress: Wallet.createRandom().address, amountBaseUnits: "42000000", salt: "0x" + "77".repeat(32), deadline: 1900000000 };
+    const out = await signClaim({ signer: actor, config: cfg, claim });
+    const domain = { name: "ConfidentialDealVault", version: "1", chainId: 1983, verifyingContract: cfg.vault };
+    const value = { dealId: claim.dealIdBytes32, legIndex: 0, stealthAddress: claim.stealthAddress, amount: 42000000n, salt: claim.salt, actor: actor.address, deadline: 1900000000 };
+    expect(verifyTypedData(domain, CLAIM_TYPES, value, out.signature)).toBe(actor.address);
+    expect(TypedDataEncoder.hash(domain, CLAIM_TYPES, value)).toMatch(/^0x[0-9a-f]{64}$/);
+    expect(out.actor).toBe(actor.address);
+  });
+});
