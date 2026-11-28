@@ -96,7 +96,7 @@ forge verify-contract <VAULT_ADDR> src/ConfidentialDealVault.sol:ConfidentialDea
 ## Trusted setup
 - PLONK keys come from the public Perpetual Powers of Tau: the PSE power-15 file `ppot_0080_15.ptau` (sha256 `4a8eb5a754ed4710d6ad603c2e1a89c72325a448e4474f8694d2c71c7c272f3d`).
 - No single-operator ceremony is on the live path.
-- Transcript verification with snarkjs: **verification pending.**
+- Transcript verification with snarkjs passed (`Powers of Tau Ok!`, 2026-11-28).
 
 ## Licensing
 - Project code is MIT (see [LICENSE](LICENSE), copyright holder "Charta contributors").
