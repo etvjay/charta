@@ -23,7 +23,8 @@ export interface ScopedLeg {
   amountBaseUnits: string;
   approvalThreshold: number;
   declaredThreshold: number;
-  transferApprovals?: unknown;
+  transferApprovals?: Array<{ transferDigest: string; approvedBy: string[] }>;
+  stealthEnvelope?: { stealthAddress: string; ephemeralPubKey: string; salt: string; commitment: string; nullifier: string };
   terms: Record<string, string>;
   merkleLeaf?: string;
   settledTxHash?: string | null;

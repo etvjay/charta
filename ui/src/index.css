@@ -856,6 +856,13 @@ pre,
 .app-form label { display: grid; gap: 6px; font-size: 14px; color: var(--muted); }
 .app-form input { font: inherit; color: var(--ink); padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
 .app-form input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.app-form select { font: inherit; color: var(--ink); padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
+.app-create { margin-top: 40px; max-width: 720px; display: grid; gap: 12px; }
+.app-json { display: grid; gap: 6px; font-size: 14px; color: var(--muted); }
+.app-json textarea { font-family: var(--font-mono); font-size: 13px; color: var(--ink); padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; }
+.app-status { font-size: 13px; color: var(--muted); word-break: break-all; }
+.app-actions > div { margin-bottom: 8px; }
+.app-view pre { background: var(--soft); border: 1px solid var(--line); border-radius: 12px; padding: 14px; overflow-x: auto; font-size: 12px; }
 .app-wallet { display: flex; align-items: center; gap: 12px; font-size: 14px; }
 .app-form button:disabled { opacity: 0.45; cursor: not-allowed; }
 .app-error { color: #b42318; background: #fef3f2; border: 1px solid #fecdca; padding: 12px 14px; border-radius: 12px; max-width: 520px; }

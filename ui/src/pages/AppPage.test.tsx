@@ -21,8 +21,8 @@ const view: ScopedDealView = {
 };
 
 function setup(getView = vi.fn(async () => view)) {
-  const makeClient = vi.fn(() => ({ getView }));
-  const connectWallet = vi.fn(async () => signer);
+  const makeClient = vi.fn(() => ({ getView }) as never);
+  const connectWallet = vi.fn(async () => signer as never);
   render(
     <MemoryRouter>
       <AppPage makeClient={makeClient} connectWallet={connectWallet} />
