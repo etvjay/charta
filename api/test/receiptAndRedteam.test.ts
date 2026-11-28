@@ -101,7 +101,7 @@ describe("Task 5: Verifiable Receipts, ISO 20022 XML/JSON, QIE Pass & QIEDEX", (
     expect(resXml.headers["content-type"]).toContain("application/xml");
     expect(resXml.body).toContain("<BkToCstmrDbtCdtNtfctn>");
     expect(resXml.body).toContain("Supplier &lt;Batch&gt; &amp; Co"); // XML-escaped
-    expect(resXml.body).not.toContain("Freight Leg"); // Zero cross-leg leakage
+    expect(resXml.body).not.toContain("Freight Leg"); // XML scoped to leg 0 must not name the freight leg
   });
 
   it("blocks Party B (freight) from fetching Party A (supplier) receipt in JSON or XML (403)", async () => {
