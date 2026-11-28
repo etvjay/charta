@@ -79,6 +79,8 @@ const view = await charta.getScopedView("PO-2026-0042");
 
 Run it with each party's API key and wallet. Each caller gets only its own legs.
 
+You can also use the web app at `/app`. Enter the API URL, your API key, connect QIE Wallet, and enter the deal ID. The wallet signs each request. The API must list the app's origin in `CORS_ALLOWED_ORIGINS`. The app holds the key in memory only, so a reload clears it.
+
 ## Check the exact transfer before approving
 
 An approver sees only a transfer digest on chain. Check amounts with the party that built the transfer before calling `approveTransfer`.
