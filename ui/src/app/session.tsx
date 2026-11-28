@@ -11,7 +11,7 @@ import {
 import { approveTransfer, fundDeal, grantMandate, signClaim, type ChainConfig } from "../chain/vault";
 import { createQieBrowserProvider, discoverQieProvider } from "../wallet/qieWallet";
 import { NETWORKS, type NetworkKey } from "./networks";
-import { createConfidentialDeal, splitNote } from "../transfers/chain";
+import { createConfidentialDeal, splitNote, withdrawNote } from "../transfers/chain";
 import { deriveNoteKey, type NoteKey } from "../transfers/noteKey";
 import type { Note } from "../transfers/notes";
 
@@ -33,6 +33,7 @@ export interface ChainOps {
 export interface TransferOps {
   createConfidentialDeal: typeof createConfidentialDeal;
   splitNote: typeof splitNote;
+  withdrawNote: typeof withdrawNote;
 }
 
 export interface SessionInitial {
@@ -80,6 +81,7 @@ export interface Session {
   notes: Note[];
   addNotes(n: Note[]): void;
   replaceNote(old: Note, next: Note): void;
+  removeNote(note: Note): void;
 }
 
 async function defaultConnectWallet(): Promise<Signer> {
@@ -90,7 +92,7 @@ async function defaultConnectWallet(): Promise<Signer> {
 }
 
 const defaultMakeClient: NonNullable<SessionProviderProps["makeClient"]> = (config) => new ChartaClient(config);
-const defaultTransferOps: TransferOps = { createConfidentialDeal, splitNote };
+const defaultTransferOps: TransferOps = { createConfidentialDeal, splitNote, withdrawNote };
 const defaultChainOps: ChainOps = { fundDeal, approveTransfer, grantMandate, signClaim };
 
 /** Set VITE_API_URL at build time to point the app at a hosted API. */
@@ -200,6 +202,7 @@ export function SessionProvider({
       createNoteKey,
       notes,
       addNotes: (n) => setNotes((cur) => [...cur, ...n]),
+      removeNote: (old) => setNotes((cur) => cur.filter((x) => x.salt !== old.salt)),
       replaceNote: (old, next) => setNotes((cur) => cur.map((x) => (x.salt === old.salt ? next : x))),
     }),
     [baseUrl, apiKey, network, chain, signer, address, connect, client, chainOps, now, loadDeal, known, remember, views, walletChainId, switchWalletNetwork, transferOps, noteKey, createNoteKey, notes]

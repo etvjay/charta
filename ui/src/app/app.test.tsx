@@ -299,6 +299,7 @@ describe("transfers page", () => {
   const ops = () => ({
     createConfidentialDeal: vi.fn(async () => ({ note: NOTE, dealId: NOTE.dealId, txHashes: ["0xfundtx2"] })),
     splitNote: vi.fn(async () => ({ sent: { ...NOTE, amountBaseUnits: "10000000", salt: "333" }, change: { ...NOTE, amountBaseUnits: "32000000", salt: "444" }, txHash: "0xsplittx", approveTxHash: "0xapprtx" })),
+    withdrawNote: vi.fn(async () => ({ txHash: "0xwithdrawtx", approveTxHash: "0xwapprtx" })),
   });
   const signerWithSig = { getAddress: async () => ADDR, signMessage: async () => "0x" + "ab".repeat(65) };
 
@@ -363,6 +364,42 @@ describe("transfers page", () => {
     expect(o.splitNote).toHaveBeenCalledWith(expect.objectContaining({ sendAmountBaseUnits: "10000000", recipientAddress: "0x" + "55".repeat(20), note: NOTE }));
     expect(await screen.findByTestId("handoff-note")).toHaveTextContent('"amountBaseUnits": "10000000"');
     expect(within(screen.getByRole("list", { name: "Your notes" })).getByText("32 QUSDC")).toBeInTheDocument();
+  });
+});
+
+describe("withdraw note", () => {
+  const NOTE = { dealId: "0x" + "12".repeat(32), legIndex: 0, stealthAddress: ADDR, amountBaseUnits: "42000000", salt: "111", secret: "222" };
+  it("warns that the amount and address become public, withdraws, and removes the note", async () => {
+    const user = userEvent.setup();
+    const o = {
+      createConfidentialDeal: vi.fn(async () => ({ note: NOTE, dealId: NOTE.dealId, txHashes: ["0xfundtx2"] })),
+      splitNote: vi.fn(),
+      withdrawNote: vi.fn(async () => ({ txHash: "0xwithdrawtx", approveTxHash: "0xwapprtx" })),
+    };
+    mount("/app/transfers", { transferOps: o });
+    await user.type(screen.getByLabelText("Amount (QUSDC)"), "42");
+    await user.click(screen.getByRole("button", { name: "Fund the deal" }));
+    const list = await screen.findByRole("list", { name: "Your notes" });
+    expect(within(list).getByText(/amount and the address become public/i)).toBeInTheDocument();
+    await user.click(within(list).getByRole("button", { name: "Withdraw to tokens" }));
+    expect(o.withdrawNote).toHaveBeenCalledWith(expect.objectContaining({ note: NOTE }));
+    expect(await screen.findByText("0xwithdrawtx")).toBeInTheDocument();
+    await vi.waitFor(() => expect(screen.queryByRole("list", { name: "Your notes" })).not.toBeInTheDocument());
+  });
+
+  it("keeps the note when the withdrawal fails", async () => {
+    const user = userEvent.setup();
+    const o = {
+      createConfidentialDeal: vi.fn(async () => ({ note: NOTE, dealId: NOTE.dealId, txHashes: ["0xf"] })),
+      splitNote: vi.fn(),
+      withdrawNote: vi.fn(async () => { throw new Error("mandate cap too low"); }),
+    };
+    mount("/app/transfers", { transferOps: o });
+    await user.type(screen.getByLabelText("Amount (QUSDC)"), "42");
+    await user.click(screen.getByRole("button", { name: "Fund the deal" }));
+    await user.click(within(await screen.findByRole("list", { name: "Your notes" })).getByRole("button", { name: "Withdraw to tokens" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/mandate cap too low/);
+    expect(screen.getByRole("list", { name: "Your notes" })).toBeInTheDocument();
   });
 });
 

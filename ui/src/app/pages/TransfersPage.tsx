@@ -18,7 +18,7 @@ const STEP_TEXT: Record<Step, string> = {
   send: "Send the transfer in your wallet",
 };
 
-function NoteCard({ note, onSplit, busy }: { note: Note; onSplit: (n: Note, amount: string, to: string, key: string) => void; busy: boolean }) {
+function NoteCard({ note, onSplit, onWithdraw, busy }: { note: Note; onSplit: (n: Note, amount: string, to: string, key: string) => void; onWithdraw: (n: Note) => void; busy: boolean }) {
   const [amount, setAmount] = useState("");
   const [to, setTo] = useState("");
   const [key, setKey] = useState("");
@@ -41,6 +41,13 @@ function NoteCard({ note, onSplit, busy }: { note: Note; onSplit: (n: Note, amou
       </label>
       <button type="button" className="btn btn-dark" disabled={busy} onClick={() => onSplit(note, amount, to, key)}>
         Split and send
+      </button>
+      <p className="app-note">
+        Or pay the whole note out as tokens to <Copyable value={note.stealthAddress} label="note address" />. The amount and the address become public. The wallet that
+        created the deal needs a mandate for at least this amount.
+      </p>
+      <button type="button" className="btn btn-outline" disabled={busy} onClick={() => onWithdraw(note)}>
+        Withdraw to tokens
       </button>
     </li>
   );
@@ -120,6 +127,15 @@ export function TransfersPage() {
       setTxs([out.approveTxHash, out.txHash]);
     });
 
+  const withdraw = (note: Note) =>
+    run(async () => {
+      setTxs([]);
+      setHandoff(null);
+      const out = await s.transferOps.withdrawNote({ signer: s.signer!, config: s.chain, note, onStep: setStep });
+      s.removeNote(note);
+      setTxs([out.approveTxHash, out.txHash]);
+    });
+
   const read = () =>
     run(async () => {
       if (!s.noteKey) throw new Error("Create your note key first.");
@@ -179,7 +195,7 @@ export function TransfersPage() {
       ) : (
         <ul className="app-actions" aria-label="Your notes">
           {s.notes.map((n) => (
-            <NoteCard key={n.salt} note={n} busy={busy} onSplit={split} />
+            <NoteCard key={n.salt} note={n} busy={busy} onSplit={split} onWithdraw={withdraw} />
           ))}
         </ul>
       )}

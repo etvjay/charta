@@ -26,7 +26,19 @@ interface PlonkProofJson {
   eval_a: string; eval_b: string; eval_c: string; eval_s1: string; eval_s2: string; eval_zw: string;
 }
 
+export interface ClaimInput {
+  dealId: string;
+  commitment: string;
+  nullifier: string;
+  amount: string;
+  legIndex: string;
+  stealthAddress: string;
+  salt: string;
+  stealthSecret: string;
+}
+
 export const ZK_FILES = { wasm: "/zk/joinsplit.wasm", zkey: "/zk/joinsplit_plonk.zkey" } as const;
+export const CLAIM_FILES = { wasm: "/zk/deal_claim.wasm", zkey: "/zk/deal_claim_plonk.zkey" } as const;
 
 /** Packs a snarkjs PLONK proof as abi.encode(uint256[24]), the layout the vault's verifier adapter reads. */
 export function encodePlonkProof(proof: PlonkProofJson): string {
@@ -49,11 +61,16 @@ export async function zkFilesAvailable(fetchFn: typeof fetch = (...a) => fetch(.
   }
 }
 
-/** Proves in the page. Takes about half a minute and needs the 83 MB proving key from /zk. */
-export async function proveJoinSplit(input: JoinSplitInput): Promise<{ proof: string; publicInputs: string[] }> {
+async function prove(input: unknown, files: { wasm: string; zkey: string }): Promise<{ proof: string; publicInputs: string[] }> {
   const snarkjs = (await import("snarkjs")) as unknown as {
     plonk: { fullProve(i: unknown, wasm: string, zkey: string): Promise<{ proof: PlonkProofJson; publicSignals: string[] }> };
   };
-  const { proof, publicSignals } = await snarkjs.plonk.fullProve(input, ZK_FILES.wasm, ZK_FILES.zkey);
+  const { proof, publicSignals } = await snarkjs.plonk.fullProve(input, files.wasm, files.zkey);
   return { proof: encodePlonkProof(proof), publicInputs: publicSignals.map((s) => toBeHex(BigInt(s), 32)) };
 }
+
+/** Proves a split in the page. Takes about half a minute and needs the 83 MB proving key from /zk. */
+export const proveJoinSplit = (input: JoinSplitInput) => prove(input, ZK_FILES);
+
+/** Proves ownership of a note for a withdrawal. Needs the 38 MB claim proving key from /zk. */
+export const proveClaim = (input: ClaimInput) => prove(input, CLAIM_FILES);

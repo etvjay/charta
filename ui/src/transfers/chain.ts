@@ -1,11 +1,12 @@
 import { Contract, isAddress, type Signer } from "ethers";
 import type { ChainConfig } from "../chain/vault";
 import { computeDealId, encryptNote, noteCommitment, noteNullifier, notesHash, randomDealSalt, randomFieldElement, type Note } from "./notes";
-import { proveJoinSplit, type JoinSplitInput } from "./prove";
+import { proveClaim, proveJoinSplit, type ClaimInput, type JoinSplitInput } from "./prove";
 
 type ContractFactory = (address: string, abi: readonly string[], signer: Signer) => unknown;
 const defaultFactory: ContractFactory = (a, abi, s) => new Contract(a, abi, s);
 type Prover = (input: JoinSplitInput) => Promise<{ proof: string; publicInputs: string[] }>;
+type ClaimProver = (input: ClaimInput) => Promise<{ proof: string; publicInputs: string[] }>;
 
 const TOKEN_ABI = [
   "function approve(address spender, uint256 amount) returns (bool)",
@@ -16,6 +17,8 @@ const VAULT_ABI = [
   "function grantMandate(bytes32 dealId, address actor, uint256 legMask, uint256 maxAmount, uint64 expiresAt)",
   "function approveTransfer(bytes32 dealId, uint8 legIndex, bytes32 transferDigest)",
   "function joinSplitApprovalDigest(bytes32 dealId, uint8 legIndex, bytes32 inCommitment, bytes32 inNullifier, bytes32[2] outCommitments, bytes[2] encryptedNotes) pure returns (bytes32)",
+  "function claimApprovalDigest(bytes32 dealId, uint8 legIndex, bytes32 commitment, bytes32 nullifier, address stealthAddress, uint256 amount) pure returns (bytes32)",
+  "function claimWithZKProof(bytes32 dealId, uint8 legIndex, bytes32 commitment, bytes32 nullifier, address stealthAddress, uint256 amount, bytes proof, bytes32[] publicInputs)",
   "function transferConfidentialNoteWithZKProof(bytes32 dealId, uint8 legIndex, bytes32 inCommitment, bytes32 inNullifier, bytes32[2] outCommitments, bytes[2] encryptedNotes, bytes proof)",
 ] as const;
 
@@ -33,6 +36,8 @@ interface VaultLike {
   approveTransfer(...a: unknown[]): Promise<Tx>;
   joinSplitApprovalDigest(...a: unknown[]): Promise<string>;
   transferConfidentialNoteWithZKProof(...a: unknown[]): Promise<Tx>;
+  claimApprovalDigest(...a: unknown[]): Promise<string>;
+  claimWithZKProof(...a: unknown[]): Promise<Tx>;
 }
 
 interface Common {
@@ -171,4 +176,45 @@ export async function splitNote({
   const tx = await vault.transferConfidentialNoteWithZKProof(note.dealId, note.legIndex, inCommitment, inNullifier, [out0, out1], [enc0, enc1], proof);
   await tx.wait();
   return { sent, change, txHash: tx.hash, approveTxHash: approve.hash };
+}
+
+export interface WithdrawResult {
+  txHash: string;
+  approveTxHash: string;
+}
+
+/** Pays a note out of the vault to its own address. The amount and the address become public. */
+export async function withdrawNote({
+  signer,
+  config,
+  note,
+  onStep,
+  prover = proveClaim,
+  contractFactory = defaultFactory,
+}: Common & { note: Note; onStep?: (s: Step) => void; prover?: ClaimProver }): Promise<WithdrawResult> {
+  const vault = contractFactory(config.vault, VAULT_ABI, signer) as VaultLike;
+  const commitment = noteCommitment(note);
+  const nullifier = noteNullifier(commitment, note.secret);
+
+  onStep?.("approve-transfer");
+  const digest = await vault.claimApprovalDigest(note.dealId, note.legIndex, commitment, nullifier, note.stealthAddress, BigInt(note.amountBaseUnits));
+  const approve = await vault.approveTransfer(note.dealId, note.legIndex, digest);
+  await approve.wait();
+
+  onStep?.("prove");
+  const { proof, publicInputs } = await prover({
+    dealId: BigInt(note.dealId).toString(),
+    commitment: BigInt(commitment).toString(),
+    nullifier: BigInt(nullifier).toString(),
+    amount: note.amountBaseUnits,
+    legIndex: String(note.legIndex),
+    stealthAddress: BigInt(note.stealthAddress).toString(),
+    salt: note.salt,
+    stealthSecret: note.secret,
+  });
+
+  onStep?.("send");
+  const tx = await vault.claimWithZKProof(note.dealId, note.legIndex, commitment, nullifier, note.stealthAddress, BigInt(note.amountBaseUnits), proof, publicInputs);
+  await tx.wait();
+  return { txHash: tx.hash, approveTxHash: approve.hash };
 }

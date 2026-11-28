@@ -16,6 +16,8 @@ function markdownFiles(dir: string): string[] {
 const ZK_FILES: Record<string, string> = {
   "joinsplit.wasm": resolve(__dirname, "../circuits/build/joinsplit_js/joinsplit.wasm"),
   "joinsplit_plonk.zkey": resolve(__dirname, "../circuits/build/joinsplit_plonk.zkey"),
+  "deal_claim.wasm": resolve(__dirname, "../circuits/build/deal_claim_js/deal_claim.wasm"),
+  "deal_claim_plonk.zkey": resolve(__dirname, "../circuits/build/deal_claim_plonk.zkey"),
 };
 
 /** Serves the JoinSplit proving files at /zk and copies them into dist. They are build outputs that are not in git. */

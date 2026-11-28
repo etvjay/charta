@@ -3,11 +3,12 @@ import { describe, expect, it, vi } from "vitest";
 import { Wallet } from "ethers";
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
-import { createConfidentialDeal, splitNote } from "./chain";
+import { createConfidentialDeal, splitNote, withdrawNote } from "./chain";
 import { decryptNote, noteCommitment } from "./notes";
-import type { JoinSplitInput } from "./prove";
+import type { ClaimInput, JoinSplitInput } from "./prove";
 
 const config = { chainId: 1983, vault: "0x" + "aa".repeat(20), token: "0x" + "bb".repeat(20) };
+const CLAIM_WASM = "/home/ubuntu/qie/circuits/build/deal_claim_js/deal_claim.wasm";
 const WASM = "/home/ubuntu/qie/circuits/build/joinsplit_js/joinsplit.wasm";
 
 function fakeContracts(allowance = 0n) {
@@ -25,6 +26,11 @@ function fakeContracts(allowance = 0n) {
           approveTransfer: tx("approveTransfer"),
           joinSplitApprovalDigest: async () => "0x" + "d1".repeat(32),
           transferConfidentialNoteWithZKProof: tx("transfer"),
+          claimApprovalDigest: async (...a: unknown[]) => {
+            calls.push({ name: "claimDigest", args: a });
+            return "0x" + "c1".repeat(32);
+          },
+          claimWithZKProof: tx("claim"),
         };
   return { calls, factory: factory as never };
 }
@@ -114,5 +120,43 @@ describe("splitNote", () => {
     await expect(
       splitNote({ signer, config, note, sendAmountBaseUnits: "1", recipientAddress: "0x12", recipientNoteKey: own.signingKey.compressedPublicKey, ownNoteKey: own.signingKey.compressedPublicKey, prover: vi.fn(), contractFactory: fake.factory })
     ).rejects.toThrow(/not valid/);
+  });
+});
+
+describe("withdrawNote", () => {
+  it("approves the claim digest, proves with inputs the real claim circuit accepts, then claims to the note address", async () => {
+    const signer = Wallet.createRandom();
+    const fake = fakeContracts(10n ** 12n);
+    const created = await createConfidentialDeal({ signer, config, amountBaseUnits: "7000000", expiresAt: 1900000000, contractFactory: fake.factory });
+    fake.calls.length = 0;
+    let seen: ClaimInput | undefined;
+    const prover = vi.fn(async (i: ClaimInput) => {
+      seen = i;
+      return { proof: "0xclaimproof", publicInputs: ["0x" + "01".repeat(32)] };
+    });
+    const note = created.note;
+    const out = await withdrawNote({ signer, config, note, prover, contractFactory: fake.factory });
+    expect(fake.calls.map((c) => c.name)).toEqual(["claimDigest", "approveTransfer", "claim"]);
+    expect(fake.calls[1].args).toEqual([note.dealId, note.legIndex, "0x" + "c1".repeat(32)]);
+    const claim = fake.calls[2].args;
+    expect(claim[2]).toBe(noteCommitment(note));
+    expect(claim[4]).toBe(note.stealthAddress);
+    expect(claim[5]).toBe(7000000n);
+    expect(claim[6]).toBe("0xclaimproof");
+    expect(out.txHash).toBe("0xclaim");
+
+    if (existsSync(CLAIM_WASM)) {
+      const snarkjs = createRequire("/home/ubuntu/qie/circuits/package.json")("snarkjs");
+      await snarkjs.wtns.calculate(seen, CLAIM_WASM, { type: "mem" });
+    }
+  }, 60000);
+
+  it("does not send the claim when proving fails", async () => {
+    const signer = Wallet.createRandom();
+    const fake = fakeContracts(10n ** 12n);
+    const created = await createConfidentialDeal({ signer, config, amountBaseUnits: "1", expiresAt: 1900000000, contractFactory: fake.factory });
+    fake.calls.length = 0;
+    await expect(withdrawNote({ signer, config, note: created.note, prover: async () => { throw new Error("no proof"); }, contractFactory: fake.factory })).rejects.toThrow(/no proof/);
+    expect(fake.calls.map((c) => c.name)).not.toContain("claim");
   });
 });
