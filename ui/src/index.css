@@ -850,6 +850,20 @@ pre,
   }
 }
 
+.app-page { padding-top: 48px; padding-bottom: 80px; max-width: 960px; }
+.app-note { color: var(--muted); max-width: 60ch; }
+.app-form { display: grid; gap: 16px; margin: 24px 0; max-width: 520px; }
+.app-form label { display: grid; gap: 6px; font-size: 14px; color: var(--muted); }
+.app-form input { font: inherit; color: var(--ink); padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
+.app-form input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.app-wallet { display: flex; align-items: center; gap: 12px; font-size: 14px; }
+.app-form button:disabled { opacity: 0.45; cursor: not-allowed; }
+.app-error { color: #b42318; background: #fef3f2; border: 1px solid #fecdca; padding: 12px 14px; border-radius: 12px; max-width: 520px; }
+.app-view { margin-top: 32px; overflow-x: auto; }
+.app-view table { border-collapse: collapse; width: 100%; font-size: 14px; }
+.app-view th, .app-view td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.app-view .badge { font-size: 12px; padding: 3px 10px; border-radius: var(--radius-pill); background: var(--soft); border: 1px solid var(--line); vertical-align: middle; }
+
 @media (prefers-reduced-motion: reduce) {
   :root {
     --dur: 0ms;
