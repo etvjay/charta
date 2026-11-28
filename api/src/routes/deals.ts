@@ -224,6 +224,8 @@ export interface RouteDeps {
   db: DbClient;
   /** Lowercased addresses allowed to verify QIE IDs. Empty means nobody. */
   verifierAddresses?: string[];
+  /** Accept a wallet signature with no API key, as a limited OPERATOR. Off unless set. */
+  walletOnlyAuth?: boolean;
 }
 
 async function authenticateAndRateLimit(
@@ -240,7 +242,7 @@ async function authenticateAndRateLimit(
       });
       return null;
     }
-    const caller = await verifyDualFactorAuth(req, deps.apiKeyService, deps.db, allowedRoles);
+    const caller = await verifyDualFactorAuth(req, deps.apiKeyService, deps.db, allowedRoles, { walletOnly: deps.walletOnlyAuth });
     const rl = await deps.rateLimiter.consume(caller.keyId);
     if (!rl.allowed) {
       reply.code(429).header("Retry-After", String(rl.retryAfterSec)).send({

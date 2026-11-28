@@ -67,6 +67,7 @@ const app = await buildApp({
   logger: buildLoggerOptions({ level: process.env.LOG_LEVEL ?? "info" }),
   webhookEncryptionKey,
   verifierAddresses: VERIFIER_ADDRESSES,
+  walletOnlyAuth: process.env.ALLOW_WALLET_ONLY_AUTH === "true",
 });
 app.addHook("onClose", async () => {
   await db.close();

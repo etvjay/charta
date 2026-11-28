@@ -59,6 +59,8 @@ export interface AppConfig {
   qiePassAdapter?: IQiePassAdapter;
   compliancePolicy?: CompliancePolicy;
   x402Config?: X402Config;
+  /** Accept requests signed by a wallet with no API key, as a limited OPERATOR. Off by default. */
+  walletOnlyAuth?: boolean;
   /** Browser origins allowed for CORS (exact match). Unset or empty sends no cross-origin headers. */
   corsAllowedOrigins?: string[];
   /**
@@ -162,6 +164,7 @@ export async function buildApp(config: AppConfig) {
     relayerAdapter: config.relayerAdapter,
     qiePassAdapter: config.qiePassAdapter,
     x402Config: config.x402Config,
+    walletOnlyAuth: config.walletOnlyAuth,
     verifierAddresses: (config.verifierAddresses ?? []).map((address) => address.toLowerCase()),
     db,
   });

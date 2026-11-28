@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { verifyMessage } from "ethers";
+import { getAddress, isAddress, verifyMessage } from "ethers";
 import type { FastifyRequest } from "fastify";
 import type { ApiKeyIdentity } from "../domain/types.js";
 import type { DbClient } from "../db/client.js";
@@ -50,7 +50,8 @@ export async function verifyDualFactorAuth(
   req: FastifyRequest,
   keySource: ApiKeyService | Record<string, ApiKeyIdentity>,
   db?: DbClient,
-  allowedRoles?: OrgRole[]
+  allowedRoles?: OrgRole[],
+  options: { walletOnly?: boolean } = {}
 ): Promise<ManagedApiKey> {
   const apiKey = req.headers["x-api-key"];
   const walletAddress = req.headers["x-wallet-address"];
@@ -58,8 +59,11 @@ export async function verifyDualFactorAuth(
   const timestampRaw = req.headers["x-auth-timestamp"];
   const nonce = req.headers["x-auth-nonce"];
 
+  // Wallet-only mode applies only when no key is sent. A key that is present is always checked.
+  const walletOnly = Boolean(options.walletOnly) && apiKey === undefined;
+
   if (
-    typeof apiKey !== "string" ||
+    (typeof apiKey !== "string" && !walletOnly) ||
     typeof walletAddress !== "string" ||
     typeof signature !== "string" ||
     typeof timestampRaw !== "string" ||
@@ -79,10 +83,22 @@ export async function verifyDualFactorAuth(
   }
 
   let keyRecord: ManagedApiKey | null = null;
-  if ("resolveKey" in keySource && typeof keySource.resolveKey === "function") {
-    keyRecord = await (keySource as ApiKeyService).resolveKey(apiKey);
+  if (walletOnly) {
+    if (!isAddress(walletAddress as string)) throw new AuthError("Invalid wallet address");
+    // The signature check below must recover exactly this address. Limited role: no key issuance, webhooks, or QIE ID admin.
+    const actor = getAddress(walletAddress as string);
+    keyRecord = {
+      keyId: `wallet:${actor.toLowerCase()}`,
+      actorAddress: actor,
+      qieId: `wallet:${actor.toLowerCase()}`,
+      role: "OPERATOR",
+      revoked: false,
+      createdAt: "",
+    };
+  } else if ("resolveKey" in keySource && typeof keySource.resolveKey === "function") {
+    keyRecord = await (keySource as ApiKeyService).resolveKey(apiKey as string);
   } else {
-    const staticRec = (keySource as Record<string, ApiKeyIdentity>)[apiKey];
+    const staticRec = (keySource as Record<string, ApiKeyIdentity>)[apiKey as string];
     if (staticRec) {
       keyRecord = {
         keyId: "static",
