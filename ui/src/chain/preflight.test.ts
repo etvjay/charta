@@ -32,6 +32,12 @@ describe("preflight", () => {
     await expect(preflight(s, config, [{ address: config.token, label: "QUSDC token" }], fetchFn)).rejects.toThrow(/block 16.*block 153/);
   });
 
+  it("says the wallet is really on the other QIE network when its block height matches that network", async () => {
+    const s = { provider: { send: async (m: string) => (m === "eth_chainId" ? "0x7bf" : "0xbb0000"), getCode: async () => "0x" } } as never;
+    const fetchFn = (async (url: string) => new Response(JSON.stringify({ result: url.includes("mainnet") ? "0xbb0100" : "0x994000" }))) as never;
+    await expect(preflight(s, config, [{ address: config.token, label: "QUSDC token" }], fetchFn)).rejects.toThrow(/answers like QIE Mainnet/);
+  });
+
   it("names the wallet's RPC as the problem when it cannot read the contract", async () => {
     const s = { provider: { send: async () => "0x7bf", getCode: async () => { throw new Error('could not coalesce error (error={ "code": -32603, "message": "rpc error" })'); } } } as never;
     await expect(preflight(s, config, [{ address: config.token, label: "QUSDC token" }])).rejects.toThrow(/could not read QIE Testnet.*https:\/\/rpc4testnet\.qie\.digital\//);

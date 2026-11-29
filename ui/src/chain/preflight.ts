@@ -48,7 +48,7 @@ export async function preflight(
         );
       }
       if (code === "0x") {
-        const heights = await blockHeights(provider, QIE_RPC[config.chainId]?.rpc, fetchFn);
+        const heights = await blockHeights(provider, config.chainId, fetchFn);
         throw new Error(
           `No ${label} contract at ${address} on the network your wallet is connected to. The wallet's QIE network may use a different RPC. Remove it in the wallet, then use Add network at the top.${heights}`
         );
@@ -57,23 +57,27 @@ export async function preflight(
   }
 }
 
-async function blockHeights(provider: WalletProvider, rpc: string | undefined, fetchFn: typeof fetch): Promise<string> {
-  const read = async (): Promise<string> => {
-    try {
-      return String(Number(BigInt((await provider.send?.("eth_blockNumber", [])) as string)));
-    } catch {
-      return "unknown";
-    }
-  };
-  const official = async (): Promise<string> => {
-    if (!rpc) return "unknown";
-    try {
+async function blockHeight(send: () => Promise<unknown>): Promise<number | null> {
+  try {
+    return Number(BigInt((await send()) as string));
+  } catch {
+    return null;
+  }
+}
+
+async function blockHeights(provider: WalletProvider, chainId: number, fetchFn: typeof fetch): Promise<string> {
+  const official = (rpc: string) =>
+    blockHeight(async () => {
       const res = await fetchFn(rpc, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_blockNumber", params: [] }) });
-      return String(Number(BigInt(((await res.json()) as { result: string }).result)));
-    } catch {
-      return "unknown";
-    }
-  };
-  const [mine, theirs] = await Promise.all([read(), official()]);
-  return ` For support: your wallet's node is at block ${mine}, the official QIE RPC is at block ${theirs}.`;
+      return ((await res.json()) as { result: string }).result;
+    });
+  const mine = await blockHeight(async () => provider.send?.("eth_blockNumber", []));
+  const ours = QIE_RPC[chainId];
+  const otherId = chainId === 1983 ? 1990 : 1983;
+  const other = QIE_RPC[otherId];
+  const [ourHeight, otherHeight] = await Promise.all([ours ? official(ours.rpc) : null, other ? official(other.rpc) : null]);
+  if (mine !== null && otherHeight !== null && other && Math.abs(mine - otherHeight) < 5000 && (ourHeight === null || Math.abs(mine - ourHeight) > 5000)) {
+    return ` Your wallet answers like ${other.name}, although it says chain ${chainId}. Pick ${ours?.name ?? "the right QIE network"} in the wallet's own network list (turn on its testnet toggle if needed), then reload this page.`;
+  }
+  return ` For support: your wallet's node is at block ${mine ?? "unknown"}, the official QIE RPC is at block ${ourHeight ?? "unknown"}.`;
 }
