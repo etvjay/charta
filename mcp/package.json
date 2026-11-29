@@ -1,24 +1,42 @@
 {
-  "name": "@charta/mcp-server",
-  "version": "0.1.0",
-  "description": "Model Context Protocol (MCP) server for Charta — Confidential Multiparty Deal Settlement on QIE",
+  "name": "charta-mcp-server",
+  "version": "0.1.1",
+  "description": "MCP server that lets AI agents create and read Charta deals on QIE.",
   "type": "module",
   "bin": {
-    "charta-mcp": "./dist/index.js"
+    "charta-mcp": "dist/index.js"
   },
   "main": "./dist/server.js",
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "prepublishOnly": "npm run build"
   },
   "dependencies": {
-    "charta-sdk": "file:../sdk",
+    "charta-sdk": "^0.1.0",
     "ethers": "^6.13.4"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
     "typescript": "^5.7.2",
     "vitest": "^2.1.8"
+  },
+  "license": "MIT",
+  "author": "Charta contributors",
+  "keywords": [
+    "charta",
+    "qie",
+    "qusdc",
+    "b2b",
+    "confidential-payments"
+  ],
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
   }
 }

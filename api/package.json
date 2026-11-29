@@ -1,14 +1,14 @@
 {
-  "name": "qie-scoped-deal-api",
-  "version": "0.1.0",
-  "private": true,
+  "name": "charta-api",
+  "version": "0.1.1",
   "type": "module",
   "scripts": {
     "dev": "tsx src/server.ts",
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
-    "test:pg": "node scripts/test-pg.mjs"
+    "test:pg": "node scripts/test-pg.mjs",
+    "prepublishOnly": "npm run build"
   },
   "dependencies": {
     "@fastify/cors": "^10.0.1",
@@ -28,5 +28,27 @@
   },
   "overrides": {
     "ws": "^8.21.0"
+  },
+  "license": "MIT",
+  "author": "Charta contributors",
+  "keywords": [
+    "charta",
+    "qie",
+    "qusdc",
+    "b2b",
+    "confidential-payments"
+  ],
+  "description": "Charta scoped deal API: wallet-signed deal sheets, scoped views, receipts, and a gas-guarded claim relayer for QIE.",
+  "bin": {
+    "charta-api": "bin/charta-api.js"
+  },
+  "files": [
+    "dist",
+    "bin",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22"
   }
 }

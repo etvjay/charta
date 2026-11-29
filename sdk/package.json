@@ -1,20 +1,21 @@
 {
   "name": "charta-sdk",
   "version": "0.1.0",
-  "description": "Charta TypeScript SDK — Confidential multiparty deal sheets on one shared transaction & confidential QIE settlement",
+  "description": "TypeScript SDK for the Charta scoped deal API on QIE: create deals, read scoped views, approve, claim, and verify receipts.",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
+      "default": "./dist/index.js"
     }
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "prepublishOnly": "npm run build"
   },
   "dependencies": {
     "ethers": "^6.13.4"
@@ -24,5 +25,22 @@
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
     "vitest": "^2.1.8"
+  },
+  "license": "MIT",
+  "author": "Charta contributors",
+  "keywords": [
+    "charta",
+    "qie",
+    "qusdc",
+    "b2b",
+    "confidential-payments"
+  ],
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
   }
 }
