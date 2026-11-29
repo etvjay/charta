@@ -17,8 +17,18 @@ export function BusinessPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  const id = qieId.trim().toLowerCase();
+  const typed = qieId.trim().toLowerCase();
+  const id = typed && !typed.endsWith(".qie") ? typed + ".qie" : typed;
   const idOk = QIE_ID.test(id);
+  const hint = !typed
+    ? "Enter a name for your business, such as acme."
+    : !idOk
+      ? "Use 2 to 62 letters, numbers or hyphens, such as acme."
+      : !legalName.trim()
+        ? "Enter the legal name of the business."
+        : jurisdiction.trim().length < 2
+          ? "Enter the two-letter country code, such as SG."
+          : "";
   const verified = Boolean(profile?.operatorVerifiedAt);
   const mine = profile !== null && profile.actorAddress.toLowerCase() === address.toLowerCase();
 
@@ -98,6 +108,8 @@ export function BusinessPage() {
           Country code
           <input value={jurisdiction} onChange={(e) => setJurisdiction(e.target.value)} placeholder="SG" maxLength={3} autoComplete="off" />
         </label>
+        {typed && idOk && <p className="app-note">Will register as {id}</p>}
+        {hint && <p className="app-note" role="note">{hint}</p>}
         <div className="app-row">
           <button type="submit" className="btn btn-dark" disabled={busy || !idOk || !legalName.trim() || jurisdiction.trim().length < 2 || (profile !== null && !mine)}>
             {profile && mine ? "Update details" : "Register business"}

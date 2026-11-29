@@ -53,6 +53,27 @@ describe("business onboarding page", () => {
     expect(screen.getByRole("button", { name: "Create API key" })).toBeDisabled();
   });
 
+  it("adds .qie when the name is typed without it, and says why the button is off", async () => {
+    const user = userEvent.setup();
+    const client = {
+      resolveQieId: vi.fn().mockRejectedValue(new ChartaApiError(404, "QIE ID not established")),
+      establishBusiness: vi.fn(async () => profile(false)),
+      listApiKeys: vi.fn(async () => ({ keys: [] })),
+      issueApiKey: vi.fn(),
+    };
+    mount(client);
+    const button = screen.getByRole("button", { name: "Register business" });
+    expect(button).toBeDisabled();
+    expect(screen.getByText(/Enter a name/)).toBeInTheDocument();
+    await user.type(screen.getByLabelText("QIE ID"), "Acme");
+    expect(screen.getByText(/Will register as acme\.qie/)).toBeInTheDocument();
+    expect(screen.getByText(/Enter the legal name/)).toBeInTheDocument();
+    await user.type(screen.getByLabelText("Legal name"), "Acme Ltd");
+    await user.type(screen.getByLabelText("Country code"), "sg");
+    await user.click(button);
+    expect(client.establishBusiness).toHaveBeenCalledWith(expect.objectContaining({ qieId: "acme.qie" }));
+  });
+
   it("creates a key once verified and shows it with a copy button", async () => {
     const user = userEvent.setup();
     const client = {
