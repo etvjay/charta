@@ -74,6 +74,14 @@ describe("business onboarding page", () => {
     expect(client.establishBusiness).toHaveBeenCalledWith(expect.objectContaining({ qieId: "acme.qie" }));
   });
 
+  it("does not ask the wallet to sign while the name is being typed", async () => {
+    const user = userEvent.setup();
+    const client = { resolveQieId: vi.fn(), establishBusiness: vi.fn(), listApiKeys: vi.fn(), issueApiKey: vi.fn() };
+    mount(client);
+    await user.type(screen.getByLabelText("QIE ID"), "acmecorp");
+    expect(client.resolveQieId).not.toHaveBeenCalled();
+  });
+
   it("creates a key once verified and shows it with a copy button", async () => {
     const user = userEvent.setup();
     const client = {
@@ -84,6 +92,7 @@ describe("business onboarding page", () => {
     };
     mount(client);
     await user.type(screen.getByLabelText("QIE ID"), "acme.qie");
+    await user.click(screen.getByRole("button", { name: "Check status" }));
     expect(await screen.findByText(/Verified\. You can create API keys/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Create API key" }));
     expect(client.issueApiKey).toHaveBeenCalledWith(ADDR, "acme.qie", "ORG_ADMIN");
@@ -97,6 +106,7 @@ describe("business onboarding page", () => {
     const client = { resolveQieId: vi.fn(async () => profile(true, "0x" + "22".repeat(20))), establishBusiness: vi.fn(), listApiKeys: vi.fn(), issueApiKey: vi.fn() };
     mount(client);
     await fill(user);
+    await user.click(screen.getByRole("button", { name: "Check status" }));
     expect(await screen.findByText(/belongs to another wallet/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Register business" })).toBeDisabled();
     expect(screen.queryByRole("button", { name: "Create API key" })).toBeNull();

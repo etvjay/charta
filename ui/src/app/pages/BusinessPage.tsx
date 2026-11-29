@@ -15,6 +15,7 @@ export function BusinessPage() {
   const [issued, setIssued] = useState<{ keyId: string; rawApiKey: string } | null>(null);
   const [keys, setKeys] = useState<Array<{ keyId: string; role?: string; revoked?: boolean }>>([]);
   const [busy, setBusy] = useState(false);
+  const [checked, setChecked] = useState(false);
   const [error, setError] = useState("");
 
   const typed = qieId.trim().toLowerCase();
@@ -38,16 +39,14 @@ export function BusinessPage() {
     } catch {
       setProfile(null);
     }
+    setChecked(true);
   }
 
+  // A lookup is a signed API call, so it only runs on a click. Typing never asks the wallet to sign.
   useEffect(() => {
-    if (!idOk) {
-      setProfile(null);
-      return;
-    }
-    void look(id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, idOk]);
+    setProfile(null);
+    setChecked(false);
+  }, [id]);
 
   useEffect(() => {
     if (!verified || !mine) return;
@@ -114,9 +113,13 @@ export function BusinessPage() {
           <button type="submit" className="btn btn-dark" disabled={busy || !idOk || !legalName.trim() || jurisdiction.trim().length < 2 || (profile !== null && !mine)}>
             {profile && mine ? "Update details" : "Register business"}
           </button>
+          <button type="button" className="btn btn-outline" disabled={busy || !idOk} onClick={() => void run(() => look(id))}>
+            Check status
+          </button>
         </div>
       </form>
 
+      {checked && !profile && idOk && <p className="app-note">{id} is not registered yet.</p>}
       {profile && !mine && <p className="app-error">This QIE ID belongs to another wallet. Pick a different name.</p>}
 
       {profile && mine && (
@@ -134,9 +137,6 @@ export function BusinessPage() {
           <div className="app-row">
             <button type="button" className="btn btn-dark" disabled={busy || !verified} onClick={() => void issue()}>
               Create API key
-            </button>
-            <button type="button" className="btn btn-outline" disabled={busy} onClick={() => void look(id)}>
-              Check status
             </button>
           </div>
         </div>
