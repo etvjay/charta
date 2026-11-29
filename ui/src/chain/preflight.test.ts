@@ -1,0 +1,32 @@
+import { describe, expect, it } from "vitest";
+import { preflight } from "./preflight";
+
+const config = { chainId: 1983, vault: "0x" + "11".repeat(20), token: "0x" + "22".repeat(20) };
+
+function signerOn(chainIdHex: string, code: Record<string, string> = {}) {
+  return {
+    provider: {
+      send: async (m: string) => (m === "eth_chainId" ? chainIdHex : null),
+      getCode: async (a: string) => code[a] ?? "0x6080",
+    },
+  } as never;
+}
+
+describe("preflight", () => {
+  it("passes when the wallet is on the right chain and the contracts exist", async () => {
+    await expect(preflight(signerOn("0x7bf"), config, [{ address: config.token, label: "token" }])).resolves.toBeUndefined();
+  });
+
+  it("says which chain the wallet is on when it is the wrong one", async () => {
+    await expect(preflight(signerOn("0x7c6"), config)).rejects.toThrow(/wallet is on chain 1990.*chain 1983/);
+  });
+
+  it("explains an empty contract instead of surfacing missing revert data", async () => {
+    const s = signerOn("0x7bf", { [config.token]: "0x" });
+    await expect(preflight(s, config, [{ address: config.token, label: "QUSDC token" }])).rejects.toThrow(/No QUSDC token contract.*Add network/);
+  });
+
+  it("skips the checks for a signer without a provider", async () => {
+    await expect(preflight({} as never, config, [{ address: config.token, label: "token" }])).resolves.toBeUndefined();
+  });
+});

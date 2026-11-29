@@ -1,5 +1,6 @@
 import { Contract, isAddress, type Signer } from "ethers";
 import type { ChainConfig } from "../chain/vault";
+import { preflight } from "../chain/preflight";
 import { computeDealId, encryptNote, noteCommitment, noteNullifier, notesHash, randomDealSalt, randomFieldElement, type Note } from "./notes";
 import { proveClaim, proveJoinSplit, type ClaimInput, type JoinSplitInput } from "./prove";
 
@@ -63,6 +64,7 @@ export async function createConfidentialDeal({
   onStep,
   contractFactory = defaultFactory,
 }: Common & { amountBaseUnits: string; expiresAt: number; onStep?: (s: Step) => void }): Promise<CreateConfidentialDealResult> {
+  await preflight(signer, config, [{ address: config.token, label: "QUSDC token" }, { address: config.vault, label: "Charta vault" }]);
   if (!/^[1-9]\d*$/.test(amountBaseUnits)) throw new Error("The amount must be above zero.");
   const owner = await signer.getAddress();
   const amount = BigInt(amountBaseUnits);
@@ -126,6 +128,7 @@ export async function splitNote({
   onStep?: (s: Step) => void;
   prover?: Prover;
 }): Promise<SplitResult> {
+  await preflight(signer, config, [{ address: config.vault, label: "Charta vault" }]);
   if (!isAddress(recipientAddress)) throw new Error("The recipient address is not valid.");
   if (!/^[1-9]\d*$/.test(sendAmountBaseUnits)) throw new Error("The amount to send must be above zero.");
   const total = BigInt(note.amountBaseUnits);
@@ -192,6 +195,7 @@ export async function withdrawNote({
   prover = proveClaim,
   contractFactory = defaultFactory,
 }: Common & { note: Note; onStep?: (s: Step) => void; prover?: ClaimProver }): Promise<WithdrawResult> {
+  await preflight(signer, config, [{ address: config.vault, label: "Charta vault" }]);
   const vault = contractFactory(config.vault, VAULT_ABI, signer) as VaultLike;
   const commitment = noteCommitment(note);
   const nullifier = noteNullifier(commitment, note.secret);
@@ -227,6 +231,7 @@ export async function mintTestQusdc({
   contractFactory = defaultFactory,
 }: Common & { amountBaseUnits: string }): Promise<{ txHash: string }> {
   if (config.chainId !== 1983) throw new Error("Test QUSDC is only available on QIE Testnet.");
+  await preflight(signer, config, [{ address: config.token, label: "test QUSDC token" }]);
   const token = contractFactory(config.token, ["function mint(address to, uint256 amount)"], signer) as { mint(...a: unknown[]): Promise<Tx> };
   const tx = await token.mint(await signer.getAddress(), BigInt(amountBaseUnits));
   await tx.wait();

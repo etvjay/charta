@@ -306,7 +306,13 @@ describe("wallet network", () => {
     const user = userEvent.setup();
     const send = vi.fn(async (_m: string, _p: unknown[]) => null);
     let chainId = 1n;
-    const provider = { getNetwork: async () => ({ chainId }), send: async (m: string, p: unknown[]) => { chainId = 1983n; return send(m, p); } };
+    const provider = {
+      send: async (m: string, p: unknown[]) => {
+        if (m === "eth_chainId") return "0x" + chainId.toString(16);
+        if (m === "wallet_switchEthereumChain") chainId = 1983n;
+        return send(m, p);
+      },
+    };
     const wrongSigner = { ...(signer as object), provider } as never;
     const client = { listDeals: vi.fn(async () => ({ deals: [], total: 0 })), getView: vi.fn(), createDeal: vi.fn(), relayClaim: vi.fn(), getReceipt: vi.fn() };
     const router = createMemoryRouter(

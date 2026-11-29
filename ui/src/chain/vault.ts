@@ -1,5 +1,6 @@
 import { Contract, ZeroHash, isAddress, isHexString, type Signer } from "ethers";
 import type { CreateDealResponse } from "../api/client";
+import { preflight } from "./preflight";
 
 export interface ChainConfig {
   chainId: number;
@@ -62,6 +63,7 @@ export async function fundDeal({
   if (!deal.dealIdBytes32 || !deal.dealSalt || !deal.dealRoot || typeof deal.expiresAt !== "number") {
     throw new Error("The deal response is missing the deal id, salt, root, or expiry.");
   }
+  await preflight(signer, config, [{ address: config.token, label: "QUSDC token" }, { address: config.vault, label: "Charta vault" }]);
   const total = BigInt(deal.totalAmountBaseUnits);
   const token = contractFactory(config.token, TOKEN_ABI, signer) as TokenLike;
   const vault = contractFactory(config.vault, VAULT_ABI, signer) as VaultLike;
@@ -94,6 +96,7 @@ export async function approveTransfer({
   transferDigest,
   contractFactory = defaultFactory,
 }: Common & { dealIdBytes32: string; legIndex: number; transferDigest: string }): Promise<{ txHash: string }> {
+  await preflight(signer, config, [{ address: config.vault, label: "Charta vault" }]);
   if (!isHexString(transferDigest, 32) || transferDigest === ZeroHash) {
     throw new Error("The transfer digest must be a non-zero 32-byte hex value.");
   }
@@ -120,6 +123,7 @@ export async function grantMandate({
   maxAmountBaseUnits: string;
   expiresAt: number;
 }): Promise<{ txHash: string }> {
+  await preflight(signer, config, [{ address: config.vault, label: "Charta vault" }]);
   if (!isAddress(holder)) throw new Error("The mandate holder must be a valid address.");
   const vault = contractFactory(config.vault, VAULT_ABI, signer) as VaultLike;
   const tx = await vault.grantMandate(dealIdBytes32, holder, 1n << BigInt(legIndex), BigInt(maxAmountBaseUnits), expiresAt);

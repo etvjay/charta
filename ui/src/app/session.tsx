@@ -149,12 +149,19 @@ export function SessionProvider({
 
   const readWalletChain = useCallback(async () => {
     try {
-      const net = await signer?.provider?.getNetwork();
-      setWalletChainId(net ? Number(net.chainId) : null);
+      const p = signer?.provider as { send?: (m: string, p: unknown[]) => Promise<unknown> } | null | undefined;
+      if (!p?.send) return setWalletChainId(null);
+      setWalletChainId(Number(BigInt((await p.send("eth_chainId", [])) as string)));
     } catch {
       setWalletChainId(null);
     }
   }, [signer]);
+
+  useEffect(() => {
+    if (!signer) return;
+    const timer = setInterval(() => void readWalletChain(), 2000);
+    return () => clearInterval(timer);
+  }, [signer, readWalletChain]);
 
   useEffect(() => {
     void readWalletChain();
