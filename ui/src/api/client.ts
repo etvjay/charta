@@ -99,6 +99,16 @@ export class ChartaApiError extends Error {
   }
 }
 
+interface StoredSession {
+  token: string;
+  expiresAt: number;
+}
+
+/** Kept in memory only, per API address and wallet. null means the API does not offer sessions. */
+const sessions = new Map<string, StoredSession | null>();
+/** Key and QIE ID admin routes always need a fresh signature. */
+const NEEDS_SIGNATURE = [/^\/api\/orgs\//, /^\/api\/auth\//, /^\/api\/qie-id\/[^/?]+\/verify/];
+
 export class ChartaClient {
   private readonly baseUrl: string;
   private readonly fetchFn: typeof fetch;
@@ -133,19 +143,65 @@ export class ChartaClient {
     };
   }
 
+  private async sessionKey(): Promise<string> {
+    return `${this.baseUrl}|${(await this.config.signer.getAddress()).toLowerCase()}`;
+  }
+
+  /** One wallet signature starts a session, so ordinary calls do not each ask the wallet to sign. */
+  private async sessionHeaders(): Promise<Record<string, string> | null> {
+    const key = await this.sessionKey();
+    if (sessions.has(key)) {
+      const s = sessions.get(key);
+      if (s === null) return null;
+      if (s && s.expiresAt - 30_000 > Date.now()) return { "x-session-token": s.token };
+    }
+    let res: Response;
+    try {
+      const headers = { ...(await this.signedHeaders("POST", "/api/auth/session", "{}")), "content-type": "application/json" };
+      res = await this.fetchFn(`${this.baseUrl}/api/auth/session`, { method: "POST", headers, body: "{}" });
+    } catch (err) {
+      if (err instanceof ChartaApiError) throw err;
+      return null;
+    }
+    if (!res.ok) {
+      if (res.status === 403 || res.status === 404) sessions.set(key, null);
+      return null;
+    }
+    const data = (await res.json().catch(() => null)) as StoredSession | null;
+    if (!data?.token || typeof data.expiresAt !== "number") return null;
+    sessions.set(key, data);
+    return { "x-session-token": data.token };
+  }
+
   private async request<T>(method: string, pathWithQuery: string, body?: unknown, idempotencyKey?: string): Promise<T> {
     // Serialize once. The hash and the bytes sent are the same string.
     const bodyText = body !== undefined ? JSON.stringify(body) : undefined;
-    const headers: Record<string, string> = {
-      ...(await this.signedHeaders(method, pathWithQuery, bodyText ?? "")),
-      ...(bodyText !== undefined ? { "content-type": "application/json" } : {}),
-      ...(idempotencyKey ? { "idempotency-key": idempotencyKey } : {}),
+    const sessionAllowed = !this.config.apiKey && !NEEDS_SIGNATURE.some((p) => p.test(pathWithQuery));
+    const build = async (useSession: boolean): Promise<{ headers: Record<string, string>; usedSession: boolean }> => {
+      const auth = useSession ? await this.sessionHeaders() : null;
+      return {
+        usedSession: auth !== null,
+        headers: {
+          ...(auth ?? (await this.signedHeaders(method, pathWithQuery, bodyText ?? ""))),
+          ...(bodyText !== undefined ? { "content-type": "application/json" } : {}),
+          ...(idempotencyKey ? { "idempotency-key": idempotencyKey } : {}),
+        },
+      };
     };
-    let res: Response;
-    try {
-      res = await this.fetchFn(`${this.baseUrl}${pathWithQuery}`, { method, headers, body: bodyText });
-    } catch {
-      throw new ChartaApiError(0, "Could not reach the API. Check the URL and that the API allows this origin (CORS_ALLOWED_ORIGINS).");
+    const send = async (headers: Record<string, string>): Promise<Response> => {
+      try {
+        return await this.fetchFn(`${this.baseUrl}${pathWithQuery}`, { method, headers, body: bodyText });
+      } catch {
+        throw new ChartaApiError(0, "Could not reach the API. Check the URL and that the API allows this origin (CORS_ALLOWED_ORIGINS).");
+      }
+    };
+    let built = await build(sessionAllowed);
+    let res = await send(built.headers);
+    if (res.status === 401 && built.usedSession) {
+      // The session ended, for example after an API restart. Sign in again once.
+      sessions.delete(await this.sessionKey());
+      built = await build(true);
+      res = await send(built.headers);
     }
     let payload: unknown;
     try {

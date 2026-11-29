@@ -68,6 +68,7 @@ const app = await buildApp({
   webhookEncryptionKey,
   verifierAddresses: VERIFIER_ADDRESSES,
   walletOnlyAuth: process.env.ALLOW_WALLET_ONLY_AUTH === "true",
+  sessionSecret: process.env.SESSION_SECRET?.trim() || undefined,
 });
 app.addHook("onClose", async () => {
   await db.close();

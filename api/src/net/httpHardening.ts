@@ -14,6 +14,7 @@ const CORS_REQUEST_HEADERS = [
   "x-wallet-signature",
   "x-auth-timestamp",
   "x-auth-nonce",
+  "x-session-token",
   "x-payment",
 ].join(", ");
 

@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ApiKeyIdentity, CreateDealInput } from "../domain/types.js";
 import type { DbClient } from "../db/client.js";
-import { verifyDualFactorAuth, AuthError } from "../auth/dualFactorAuth.js";
+import { verifyDualFactorAuth, AuthError, issueSessionToken, type SessionConfig } from "../auth/dualFactorAuth.js";
 import { ApiKeyService, type ManagedApiKey, type OrgRole } from "../auth/apiKeyService.js";
 import { RateLimiter } from "../middleware/rateLimiter.js";
 import { DealService, HttpError } from "../services/dealService.js";
@@ -226,13 +226,15 @@ export interface RouteDeps {
   verifierAddresses?: string[];
   /** Accept a wallet signature with no API key, as a limited OPERATOR. Off unless set. */
   walletOnlyAuth?: boolean;
+  session?: SessionConfig;
 }
 
 async function authenticateAndRateLimit(
   req: FastifyRequest,
   reply: FastifyReply,
   deps: RouteDeps,
-  allowedRoles?: OrgRole[]
+  allowedRoles?: OrgRole[],
+  allowSession = true
 ): Promise<ManagedApiKey | null> {
   try {
     const ipRl = await deps.rateLimiter.consume(`ip:${req.ip}`);
@@ -242,7 +244,7 @@ async function authenticateAndRateLimit(
       });
       return null;
     }
-    const caller = await verifyDualFactorAuth(req, deps.apiKeyService, deps.db, allowedRoles, { walletOnly: deps.walletOnlyAuth });
+    const caller = await verifyDualFactorAuth(req, deps.apiKeyService, deps.db, allowedRoles, { walletOnly: deps.walletOnlyAuth, session: deps.session, allowSession });
     const rl = await deps.rateLimiter.consume(caller.keyId);
     if (!rl.allowed) {
       reply.code(429).header("Retry-After", String(rl.retryAfterSec)).send({
@@ -266,7 +268,7 @@ async function authenticateAndRateLimit(
  * caller's own address.
  */
 async function authenticateOnboarding(req: FastifyRequest, reply: FastifyReply, deps: RouteDeps) {
-  const caller = await authenticateAndRateLimit(req, reply, deps, ["ORG_ADMIN", "OPERATOR"]);
+  const caller = await authenticateAndRateLimit(req, reply, deps, ["ORG_ADMIN", "OPERATOR"], false);
   if (!caller) return null;
   if (caller.role === "OPERATOR" && !caller.keyId.startsWith("wallet:")) {
     reply.code(403).send({ error: "Forbidden: role OPERATOR lacks permission" });
@@ -276,6 +278,16 @@ async function authenticateOnboarding(req: FastifyRequest, reply: FastifyReply, 
 }
 
 export function registerDealRoutes(app: FastifyInstance, deps: RouteDeps) {
+  // One signature starts a session. The token then replaces per-request signatures on ordinary routes. Onboarding routes and
+  // API-key callers still sign every request.
+  app.post("/api/auth/session", async (req, reply) => {
+    if (!deps.walletOnlyAuth || !deps.session) return reply.code(403).send({ error: "Wallet sessions are not enabled on this API" });
+    const caller = await authenticateAndRateLimit(req, reply, deps, undefined, false);
+    if (!caller) return;
+    if (!caller.keyId.startsWith("wallet:")) return reply.code(403).send({ error: "Sessions are for wallet-only callers" });
+    return reply.code(200).send(issueSessionToken(deps.session, caller.actorAddress));
+  });
+
   // Org API Key Management
   app.post<{ Body: { actorAddress: string; qieId: string; role: OrgRole } }>(
     "/api/orgs/keys",
@@ -302,7 +314,7 @@ export function registerDealRoutes(app: FastifyInstance, deps: RouteDeps) {
   );
 
   app.get("/api/orgs/keys", async (req, reply) => {
-    const caller = await authenticateAndRateLimit(req, reply, deps);
+    const caller = await authenticateAndRateLimit(req, reply, deps, undefined, false);
     if (!caller) return;
     return reply.code(200).send({ keys: await deps.apiKeyService.listKeysForActor(caller.actorAddress) });
   });

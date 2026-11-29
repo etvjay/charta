@@ -2,6 +2,7 @@ import Fastify, { type FastifyServerOptions } from "fastify";
 import { createDbClient, type DbClient } from "./db/client.js";
 import { runMigrations } from "./db/migrations.js";
 import { ApiKeyService } from "./auth/apiKeyService.js";
+import { newSessionConfig } from "./auth/dualFactorAuth.js";
 import { RateLimiter } from "./middleware/rateLimiter.js";
 import { DealService } from "./services/dealService.js";
 import { ReceiptService } from "./services/receiptService.js";
@@ -61,6 +62,10 @@ export interface AppConfig {
   x402Config?: X402Config;
   /** Accept requests signed by a wallet with no API key, as a limited OPERATOR. Off by default. */
   walletOnlyAuth?: boolean;
+  /** Lifetime of a wallet session token in ms. Defaults to one hour. */
+  sessionTtlMs?: number;
+  /** Secret that signs session tokens. Random per process when unset, so a restart ends all sessions. */
+  sessionSecret?: string;
   /** Browser origins allowed for CORS (exact match). Unset or empty sends no cross-origin headers. */
   corsAllowedOrigins?: string[];
   /**
@@ -165,6 +170,7 @@ export async function buildApp(config: AppConfig) {
     qiePassAdapter: config.qiePassAdapter,
     x402Config: config.x402Config,
     walletOnlyAuth: config.walletOnlyAuth,
+    session: newSessionConfig(config.sessionTtlMs, config.sessionSecret),
     verifierAddresses: (config.verifierAddresses ?? []).map((address) => address.toLowerCase()),
     db,
   });

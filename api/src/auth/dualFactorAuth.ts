@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { getAddress, isAddress, verifyMessage } from "ethers";
 import type { FastifyRequest } from "fastify";
 import type { ApiKeyIdentity } from "../domain/types.js";
@@ -16,6 +16,40 @@ const AUTH_MAX_AGE_MS = 5 * 60 * 1000;
 const AUTH_CLOCK_SKEW_MS = 60 * 1000;
 /** A nonce can only be replayed while its signed timestamp is inside the window, so older rows are dead. */
 export const AUTH_NONCE_RETENTION_MS = AUTH_MAX_AGE_MS + AUTH_CLOCK_SKEW_MS;
+
+export const DEFAULT_SESSION_TTL_MS = 60 * 60 * 1000;
+
+export interface SessionConfig {
+  secret: Buffer;
+  ttlMs: number;
+}
+
+export function newSessionConfig(ttlMs?: number, secret?: string): SessionConfig {
+  return { secret: secret ? Buffer.from(secret, "utf8") : randomBytes(32), ttlMs: ttlMs ?? DEFAULT_SESSION_TTL_MS };
+}
+
+function sign(secret: Buffer, payload: string): string {
+  return createHmac("sha256", secret).update(payload).digest("base64url");
+}
+
+/** A session token is "address.expiry.mac". It stands in for a wallet signature on routes that allow it. */
+export function issueSessionToken(config: SessionConfig, address: string): { token: string; expiresAt: number } {
+  const expiresAt = Date.now() + config.ttlMs;
+  const payload = `${address.toLowerCase()}.${expiresAt}`;
+  return { token: `${payload}.${sign(config.secret, payload)}`, expiresAt };
+}
+
+export function verifySessionToken(config: SessionConfig, token: string): string | null {
+  const parts = token.split(".");
+  if (parts.length !== 3) return null;
+  const [address, expiry, mac] = parts;
+  if (!isAddress(address) || !/^\d{1,15}$/.test(expiry)) return null;
+  const expected = Buffer.from(sign(config.secret, `${address}.${expiry}`));
+  const given = Buffer.from(mac);
+  if (expected.length !== given.length || !timingSafeEqual(expected, given)) return null;
+  if (Number(expiry) <= Date.now()) return null;
+  return getAddress(address);
+}
 
 export class AuthError extends Error {
   constructor(
@@ -72,9 +106,26 @@ export async function verifyDualFactorAuth(
   keySource: ApiKeyService | Record<string, ApiKeyIdentity>,
   db?: DbClient,
   allowedRoles?: OrgRole[],
-  options: { walletOnly?: boolean } = {}
+  options: { walletOnly?: boolean; session?: SessionConfig; allowSession?: boolean } = {}
 ): Promise<ManagedApiKey> {
   const apiKey = req.headers["x-api-key"];
+  const sessionToken = req.headers["x-session-token"];
+  if (typeof sessionToken === "string" && apiKey === undefined && options.walletOnly && options.session && options.allowSession !== false) {
+    const actor = verifySessionToken(options.session, sessionToken);
+    if (!actor) throw new AuthError("Invalid or expired session");
+    const record: ManagedApiKey = {
+      keyId: `wallet:${actor.toLowerCase()}`,
+      actorAddress: actor,
+      qieId: `wallet:${actor.toLowerCase()}`,
+      role: "OPERATOR",
+      revoked: false,
+      createdAt: "",
+    };
+    if (allowedRoles && !allowedRoles.includes(record.role)) {
+      throw new AuthError(`Forbidden: role ${record.role} lacks permission`, 403);
+    }
+    return record;
+  }
   const walletAddress = req.headers["x-wallet-address"];
   const signature = req.headers["x-wallet-signature"];
   const timestampRaw = req.headers["x-auth-timestamp"];
