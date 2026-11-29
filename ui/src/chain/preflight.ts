@@ -1,6 +1,11 @@
 import type { Signer } from "ethers";
 import type { ChainConfig } from "./vault";
 
+const QIE_RPC: Record<number, { name: string; rpc: string }> = {
+  1983: { name: "QIE Testnet", rpc: "https://rpc4testnet.qie.digital/" },
+  1990: { name: "QIE Mainnet", rpc: "https://rpc1mainnet.qie.digital/" },
+};
+
 interface WalletProvider {
   send?: (method: string, params: unknown[]) => Promise<unknown>;
   getCode?: (address: string) => Promise<string>;
@@ -28,7 +33,15 @@ export async function preflight(signer: Signer, config: ChainConfig, contracts: 
 
   if (provider.getCode) {
     for (const { address, label } of contracts) {
-      const code = await provider.getCode(address);
+      let code: string;
+      try {
+        code = await provider.getCode(address);
+      } catch {
+        const net = QIE_RPC[config.chainId];
+        throw new Error(
+          `Your wallet could not read ${net?.name ?? "this network"} (its node returned an RPC error). The RPC saved in the wallet for chain ${config.chainId} is probably down or wrong. In the wallet, set the RPC to ${net?.rpc ?? "the official QIE RPC"}, or remove the network and use Add network. If the wallet will not let you change it, use QIE Wallet.`
+        );
+      }
       if (code === "0x") {
         throw new Error(
           `No ${label} contract at ${address} on the network your wallet is connected to. The wallet's QIE network may use a different RPC. Remove it in the wallet, then use Add network at the top.`

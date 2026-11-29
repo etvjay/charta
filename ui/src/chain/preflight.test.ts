@@ -26,6 +26,11 @@ describe("preflight", () => {
     await expect(preflight(s, config, [{ address: config.token, label: "QUSDC token" }])).rejects.toThrow(/No QUSDC token contract.*Add network/);
   });
 
+  it("names the wallet's RPC as the problem when it cannot read the contract", async () => {
+    const s = { provider: { send: async () => "0x7bf", getCode: async () => { throw new Error('could not coalesce error (error={ "code": -32603, "message": "rpc error" })'); } } } as never;
+    await expect(preflight(s, config, [{ address: config.token, label: "QUSDC token" }])).rejects.toThrow(/could not read QIE Testnet.*https:\/\/rpc4testnet\.qie\.digital\//);
+  });
+
   it("skips the checks for a signer without a provider", async () => {
     await expect(preflight({} as never, config, [{ address: config.token, label: "token" }])).resolves.toBeUndefined();
   });
