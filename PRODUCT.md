@@ -54,7 +54,7 @@ B2B deal originators (importers, agencies, wholesale brokers, multi-vendor marke
 - An approver sees only a transfer digest. An approver who must check amounts needs the openings from the party that built the transfer, shared off chain.
 
 **Off chain (API operator):**
-- The API operator stores the deal records needed for scoped views and receipts, and it can read the fields it stores. Stored in plaintext: the deal's total amount; for each leg, the title, amount, terms (key/value pairs), actor, observer, and approver addresses, actor QIE ID, actor spending public key, redaction lists, and the stealth envelope (stealth address, ephemeral public key, salt, commitment, nullifier). An `encryptedTermsBlob` is stored as sent.
+- The API operator (whoever runs the API server: the Charta project for the hosted API, you if you self-host) stores the deal records needed for scoped views and receipts, and it can read the fields it stores. Stored in plaintext: the deal's total amount; for each leg, the title, amount, terms (key/value pairs), actor, observer, and approver addresses, actor QIE ID, actor spending public key, redaction lists, and the stealth envelope (stealth address, ephemeral public key, salt, commitment, nullifier). An `encryptedTermsBlob` is stored as sent.
 - Scoped views remove term keys by role: `redactedFieldsForActor` applies to the actor, and `redactedFieldsForObserver` applies to observers and approvers. The originator sees every term. Each leg's amount is returned to every role that can see the leg. The stealth envelope goes only to the actor.
 - Scoped views limit what each authenticated caller sees. They are access control, not cryptography. Chain observers are not covered by scoped views.
 

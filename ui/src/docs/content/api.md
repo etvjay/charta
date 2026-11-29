@@ -4,7 +4,7 @@ The API serves its own spec at `/openapi.json` and a browsable page at `/docs`.
 
 ## Authentication
 
-Every authenticated request sends five headers: `x-api-key`, `x-wallet-address`, `x-wallet-signature`, `x-auth-timestamp`, and `x-auth-nonce`. The SDK sets them.
+Every authenticated request sends `x-wallet-address`, `x-wallet-signature`, `x-auth-timestamp`, and `x-auth-nonce`. It also sends `x-api-key` when you have a key. An API started with `ALLOW_WALLET_ONLY_AUTH=true` (the hosted one is) accepts a signature with no key and treats the caller as a limited user: no key issuance, webhooks, or QIE ID administration. The SDK sets all of this.
 
 ## Request signing
 
@@ -44,7 +44,13 @@ The `POST /api/x402/deals` route is off and returns 503.
 
 Each delivery includes `X-QIE-Event`, `X-QIE-Timestamp`, and `X-QIE-Signature-256`. Verify them with `verifyWebhookSignature` from the SDK. Registration returns 503 until the server sets `WEBHOOK_ENCRYPTION_KEY`.
 
+## Hosted API
+
+The Charta project runs a hosted testnet API (chain 1983) with wallet-only login. The SDK, MCP server and web app find it through a public `config.json`. It is a convenience for trying Charta. Run your own API if you need to control who can read stored deal fields.
+
 ## Operator settings
+
+The operator is whoever runs the API server: the Charta project for the hosted API, or you when you self-host.
 
 | Variable | Behavior |
 |---|---|

@@ -5,11 +5,12 @@ Charta coordinates multi-party B2B deals on one shared transaction on QIE. Each 
 ## Where to start
 
 - **Concepts:** how a deal, a leg, a mandate, and an approval fit together, and what stays public.
-- **Developers:** run the API locally and create your first deal with the SDK.
+- **Developers:** install the SDK and create your first deal on testnet, or run your own API.
 - **Integrators:** the REST API, request signing, webhooks, and the MCP server for agents.
 
 ## Status
 
 - Charta contracts are deployed and verified on QIE Mainnet (chain 1990, vault `0x183A05b900ff91f2286151c6ED9a0b3F6bD7535f`) and on QIE Testnet (chain 1983). No live mainnet deal has run yet.
 - Scoped views are access control in the API. They are not cryptography.
-- The SDK and MCP server are not published to npm yet. Build them from the repository for now.
+- The SDK (`charta-sdk`), the MCP server (`charta-mcp-server`) and the API (`charta-api`) are on npm.
+- A hosted testnet API and web app run at charta.pages.dev. Wallet-only login, no API key. The hosted API is run by the Charta project, so its operator can read the deal fields it stores.

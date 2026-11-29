@@ -12,11 +12,10 @@ import { Wallet } from "ethers";
 import { ChartaClient, encryptEnvelope, deriveStealthPrivateKey } from "charta-sdk";
 
 const signer = new Wallet(process.env.CHARTA_PRIVATE_KEY!);
-const charta = new ChartaClient({
-  baseUrl: "http://127.0.0.1:4000",
-  apiKey: process.env.CHARTA_API_KEY!,
-  signer,
-});
+// No URL and no key: the client finds the hosted testnet API and signs with your wallet.
+// For your own API: new ChartaClient({ baseUrl, apiKey, signer }). Steps that need an
+// org key or the verifier role (QIE ID verification, key issuance) need your own API.
+const charta = new ChartaClient({ signer });
 
 // 1. Establish your business .qie identity
 await charta.establishBusiness({
@@ -134,18 +133,16 @@ const ok = verifyWebhookSignature(
 
 ## 4. AI Agent Integrations (MCP & x402)
 
-### MCP Config (`@charta/mcp-server`)
-Add to Claude Desktop / Cursor / Antigravity MCP config:
+### MCP Config (`charta-mcp-server`)
+Add to Claude Desktop / Cursor / Antigravity MCP config. Only the signer key is required: the server finds the hosted testnet API. To use your own API, also set `CHARTA_API_URL` (and `CHARTA_API_KEY` if it issues keys).
 
 ```json
 {
   "mcpServers": {
     "charta": {
-      "command": "node",
-      "args": ["/home/ubuntu/qie/mcp/dist/index.js"],
+      "command": "npx",
+      "args": ["-y", "charta-mcp-server"],
       "env": {
-        "CHARTA_API_URL": "http://127.0.0.1:4000",
-        "CHARTA_API_KEY": "qie_live_...",
         "CHARTA_SIGNER_PRIVATE_KEY": "0x..."
       }
     }

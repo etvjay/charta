@@ -22,9 +22,9 @@ describe("shell", () => {
     expect(screen.queryByRole("textbox")).toBeNull();
   });
 
-  it("footer shows the build-from-source command", () => {
+  it("footer shows the install command", () => {
     inRouter(<Footer />);
-    expect(screen.getByText("cd sdk && npm install && npm run build")).toBeInTheDocument();
+    expect(screen.getByText("npm install charta-sdk ethers")).toBeInTheDocument();
   });
 
   it("nav shows a menu button below 720px", () => {

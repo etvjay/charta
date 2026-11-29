@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 
-const INSTALL = "cd sdk && npm install && npm run build";
+const INSTALL = "npm install charta-sdk ethers";
 
 const COLUMNS: { title: string; links: { label: string; to?: string; href?: string }[] }[] = [
   {
@@ -56,7 +56,7 @@ function CopyInstall() {
   return (
     <div className="footer-install">
       <div className="footer-install-title">Start building</div>
-      <p className="footer-install-note">Not on npm yet. Build the SDK from the repository.</p>
+      <p className="footer-install-note">On npm. No API key or URL needed on testnet.</p>
       <div className="footer-install-box">
         <code>{INSTALL}</code>
         <button type="button" className="btn btn-light" onClick={copy}>
@@ -94,7 +94,7 @@ export function Footer() {
         </div>
         <div className="footer-legal">
           <span>© 2026 Charta contributors. MIT license.</span>
-          <span>Live on QIE Mainnet 1990 and Testnet 1983.</span>
+          <span>Contracts on QIE Mainnet 1990 and Testnet 1983. Hosted app and API on testnet.</span>
         </div>
       </section>
     </footer>

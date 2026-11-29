@@ -1,6 +1,6 @@
 # MCP server
 
-`@charta/mcp-server` exposes Charta to AI agents over the Model Context Protocol. It is not published to npm yet. Build it from `mcp/` with `npm install && npm run build`.
+`charta-mcp-server` exposes Charta to AI agents over the Model Context Protocol. It is on npm and runs over stdio.
 
 ## Configure your client
 
@@ -8,17 +8,17 @@
 {
   "mcpServers": {
     "charta": {
-      "command": "node",
-      "args": ["/path/to/charta/mcp/dist/index.js"],
+      "command": "npx",
+      "args": ["-y", "charta-mcp-server"],
       "env": {
-        "CHARTA_API_URL": "http://127.0.0.1:4000",
-        "CHARTA_API_KEY": "your-api-key",
         "CHARTA_SIGNER_PRIVATE_KEY": "your-signer-key"
       }
     }
   }
 }
 ```
+
+Only the signer key is required. The server finds the hosted testnet API by itself. To use your own API, add `CHARTA_API_URL`, and `CHARTA_API_KEY` if it issued one.
 
 Use a dedicated signer key with no other funds. An agent that holds the key can sign API requests as that wallet.
 

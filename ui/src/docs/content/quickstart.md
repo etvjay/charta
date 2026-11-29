@@ -2,29 +2,53 @@
 
 ## Before you start
 
-You need Node.js 22 or newer and a funded wallet on QIE Testnet (chain 1983). The SDK and MCP server are not on npm yet, so build them from the repository.
+You need Node.js 22 or newer and a wallet on QIE Testnet (chain 1983). Charta runs a hosted testnet API and web app, so you do not need to run anything or get an API key. The SDK and MCP server find the hosted API by themselves.
 
 The current testnet deployment:
 
 | Contract | Address |
 |---|---|
 | ConfidentialDealVault | `0x8514bCb1c32D9C62877079eA18Ef864a9aAB0b0b` |
-| MockQUSDC (6 decimals) | `0x4f84A35FdeF6DAEcCEF69FE6854B3281FE28EE5e` |
+| MockQUSDC (6 decimals, public `mint`) | `0x4f84A35FdeF6DAEcCEF69FE6854B3281FE28EE5e` |
 
-RPC: `https://rpc4testnet.qie.digital/`. Explorer: `https://testnet.qie.digital`. The explorer does not index this deployment yet, so source verification is pending.
+RPC: `https://rpc4testnet.qie.digital/`. Explorer: `https://testnet.qie.digital`. The explorer does not index this deployment yet, so source verification is pending. The mainnet vault is verified on the explorer; see the Status section on the docs home page.
 
-## Run the API locally
+You need a little test QIE for gas. Get it from the QIE faucet. Test QUSDC is free: the web app has a **Get 100 test QUSDC** button on the Transfers page.
 
-Copy `.env.example` to `.env` at the repository root and set these variables:
+## Use the web app
+
+Open the app at `/app` and connect QIE Wallet. There is no API URL or key to enter. Your wallet signature is your login, and you act as a limited user: you can create and read deals, but you cannot issue API keys, register webhooks, or verify QIE IDs. Switch the network toggle to Testnet to use the hosted API. The hosted API serves testnet only. The Transfers page also works on mainnet because it talks to the chain directly.
+
+## Use the SDK
+
+```bash
+npm install charta-sdk ethers
+```
+
+```ts
+import { Wallet } from "ethers";
+import { ChartaClient } from "charta-sdk";
+
+const signer = new Wallet(process.env.CHARTA_PRIVATE_KEY!);
+// No URL and no API key: the client finds the hosted API and signs with your wallet.
+const charta = new ChartaClient({ signer });
+const { deals } = await charta.listDeals();
+```
+
+To use your own API, pass `baseUrl` (and `apiKey` if you issued one).
+
+## Run your own API (optional)
+
+Run your own API if you want to control who can read the stored deal fields. Copy `.env.example` to `.env` at the repository root and set these variables:
 
 | Variable | Value |
 |---|---|
-| `API_KEYS_JSON` | Bootstrap keys as JSON: `{"your-api-key":{"actorAddress":"0xYourWallet","qieId":"acme.qie"}}` |
+| `API_KEYS_JSON` | Bootstrap keys as JSON: `{"your-api-key":{"actorAddress":"0xYourWallet","qieId":"acme.qie"}}`. Leave it out and set `ALLOW_WALLET_ONLY_AUTH=true` for wallet-only access. |
 | `QIE_RPC_URL` | `https://rpc4testnet.qie.digital/` |
 | `QIE_VAULT_ADDRESS` | The vault address above |
 | `QIE_CHAIN_ID` | `1983` |
 
-The API reads the process environment, not the `.env` file itself. Export the file, then start it:
+Or run it from npm: `npx charta-api`. From the repository, the API reads the process environment, not the `.env` file itself:
 
 ```bash
 set -a; . ./.env; set +a
@@ -43,11 +67,7 @@ import { Wallet } from "ethers";
 import { ChartaClient } from "charta-sdk";
 
 const signer = new Wallet(process.env.CHARTA_PRIVATE_KEY!);
-const charta = new ChartaClient({
-  baseUrl: "http://127.0.0.1:4000",
-  apiKey: process.env.CHARTA_API_KEY!,
-  signer,
-});
+const charta = new ChartaClient({ signer });
 
 const deal = await charta.createDeal(
   {
@@ -69,7 +89,7 @@ const deal = await charta.createDeal(
 );
 ```
 
-Every leg that names an `actorQieId` needs an established, operator-verified QIE ID. The originator wallet then funds the vault with `createAndFundDeal`, using `deal.dealIdBytes32`, `deal.dealSalt`, `deal.dealRoot`, the total amount in base units, the expiry, `deal.commitments`, and `deal.legThresholds`.
+Every leg that names an `actorQieId` needs an established QIE ID that the API operator has verified. The originator wallet then funds the vault with `createAndFundDeal`, using `deal.dealIdBytes32`, `deal.dealSalt`, `deal.dealRoot`, the total amount in base units, the expiry, `deal.commitments`, and `deal.legThresholds`.
 
 ## Read a scoped view
 
@@ -77,11 +97,13 @@ Every leg that names an `actorQieId` needs an established, operator-verified QIE
 const view = await charta.getScopedView("PO-2026-0042");
 ```
 
-Run it with each party's API key and wallet. Each caller gets only its own legs.
+Run it with each party's wallet. Each caller gets only its own legs.
 
-You can also use the web app at `/app`. On the connect page, enter the API URL and your API key, then connect QIE Wallet. Then open a deal by its ID, and open a leg to approve, claim, or read the receipt. The wallet signs each request. The API must list the app's origin in `CORS_ALLOWED_ORIGINS`. The app holds the key in memory only, so a reload clears it.
+In the web app at `/app`, open a deal by its ID, and open a leg to approve, claim, or read the receipt. The wallet signs each request.
 
 The same page runs the write steps from your wallet: **Create and fund** (paste the deal JSON; it approves QUSDC, then funds the vault), **Grant mandate** (originator, per leg), **Approve transfer** (approver, with the transfer digest from the party that built the transfer), **Claim payout** (the actor signs, the API relays; the payout is public on chain), and **Receipt**. Pick the network first. Mainnet moves real QUSDC.
+
+On the hosted API nobody can verify a QIE ID yet, so a leg that names an `actorQieId` is rejected there. To use QIE IDs, run your own API and list a verifier wallet in `QIE_VERIFIER_ADDRESSES`. The Transfers page does not use QIE IDs.
 
 ## Check the exact transfer before approving
 

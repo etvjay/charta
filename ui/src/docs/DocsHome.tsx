@@ -4,11 +4,9 @@ import { CodeTabs } from "./CodeTabs";
 const MCP_CONFIG = `{
   "mcpServers": {
     "charta": {
-      "command": "node",
-      "args": ["/path/to/charta/mcp/dist/index.js"],
+      "command": "npx",
+      "args": ["-y", "charta-mcp-server"],
       "env": {
-        "CHARTA_API_URL": "http://127.0.0.1:4000",
-        "CHARTA_API_KEY": "your-api-key",
         "CHARTA_SIGNER_PRIVATE_KEY": "your-signer-key"
       }
     }
@@ -17,7 +15,7 @@ const MCP_CONFIG = `{
 
 const PATHS = [
   { title: "Concepts", to: "/docs/concepts/overview", body: "Deals, legs, mandates, approvals, and what stays public." },
-  { title: "Developers", to: "/docs/quickstart", body: "Run the API locally and create your first deal." },
+  { title: "Developers", to: "/docs/quickstart", body: "Install the SDK and create your first deal on testnet." },
   { title: "Integrators", to: "/docs/api", body: "REST API, request signing, webhooks, and the MCP server." },
 ];
 

@@ -27,25 +27,24 @@ describe("docs index order", () => {
 });
 
 describe("npm honesty", () => {
-  it("footer says the SDK is not on npm and shows the build command", () => {
+  it("footer says the SDK is on npm and shows the install command", () => {
     render(
       <MemoryRouter>
         <Footer />
       </MemoryRouter>
     );
-    expect(screen.getByText(/not on npm yet/i)).toBeInTheDocument();
-    expect(screen.getByText("cd sdk && npm install && npm run build")).toBeInTheDocument();
-    expect(screen.queryByText("npm install charta-sdk")).toBeNull();
+    expect(screen.getByText(/on npm\./i)).toBeInTheDocument();
+    expect(screen.getByText("npm install charta-sdk ethers")).toBeInTheDocument();
   });
 
-  it("landing does not present an unpublished install command", () => {
+  it("landing presents the published install command", () => {
     const { container } = render(
       <MemoryRouter>
         <Landing />
       </MemoryRouter>
     );
-    expect(container.textContent).not.toMatch(/npm install charta-sdk/);
-    expect(container.textContent).toMatch(/not on npm yet/i);
+    expect(container.textContent).toMatch(/npm install charta-sdk ethers/);
+    expect(container.textContent).not.toMatch(/not on npm yet/i);
   });
 });
 

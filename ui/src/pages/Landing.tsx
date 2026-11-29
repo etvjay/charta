@@ -22,7 +22,7 @@ const AUDIENCE = [
 const ROWS = [
   { what: "The deal total, when funded", who: "Public on chain" },
   { what: "Claim payouts: amount and one-time destination", who: "Public on chain" },
-  { what: "Who sees which leg and field", who: "Access control in the API, not cryptography. The API operator can read what it stores." },
+  { what: "Who sees which leg and field", who: "Access control in the API, not cryptography. Whoever runs the API (the operator) can read what it stores." },
   { what: "Confidential transfers: amounts inside a funded deal", who: "Hidden by zero-knowledge proofs, made in your browser" },
 ];
 
@@ -122,8 +122,8 @@ export function Landing() {
         <div>
           <span className="label">For developers</span>
           <h2>Build with it</h2>
-          <p>A TypeScript SDK, an MCP server for agents, and a REST API. Not on npm yet: build the SDK from the repository.</p>
-          <code>cd sdk && npm install && npm run build</code>
+          <p>A TypeScript SDK, an MCP server for agents, and a REST API, all on npm. No API key or URL needed on testnet: connect a wallet and go.</p>
+          <code>npm install charta-sdk ethers</code>
         </div>
         <div className="dev-actions">
           <Button variant="dark" href="/docs/quickstart">

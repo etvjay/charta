@@ -9,7 +9,7 @@ export function SettingsPage() {
       <h1>Settings</h1>
       <p className="app-note">
         You do not need anything here to use the app: your wallet signature is enough when the API allows wallet-only access. Only add an
-        API key if your operator issued you one. The key stays in this page's memory. It is not saved, and a reload clears it.
+        API key if the operator of the API you use (whoever runs it) issued you one. The key stays in this page's memory. It is not saved, and a reload clears it.
       </p>
 
       <form className="app-form" onSubmit={(e) => e.preventDefault()}>
