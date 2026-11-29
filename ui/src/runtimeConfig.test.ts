@@ -18,6 +18,11 @@ describe("runtime config", () => {
     expect(getRuntimeConfig()).toEqual({ apiUrl: "https://api.example" });
   });
 
+  it("reads a separate mainnet API address", async () => {
+    await loadRuntimeConfig("https://cfg.example/config.json", reply({ apiUrl: "https://t.example", mainnetApiUrl: "https://m.example/" }));
+    expect(getRuntimeConfig()).toEqual({ apiUrl: "https://t.example", mainnetApiUrl: "https://m.example" });
+  });
+
   it("falls back to an empty config when the fetch fails or the body is not JSON", async () => {
     await loadRuntimeConfig("https://cfg.example/config.json", (async () => { throw new Error("offline"); }) as unknown as typeof fetch);
     expect(getRuntimeConfig()).toEqual({});

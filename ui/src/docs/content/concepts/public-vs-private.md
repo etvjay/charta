@@ -21,7 +21,7 @@ API-created deals are payout-only today. The JoinSplit relay returns `409` for t
 
 ## Off chain, at the API operator
 
-The operator is whoever runs the API server. For the hosted testnet API that is the Charta project. If you run your own API, it is you. Each deal lives on one API, so you choose your operator by choosing which API you use. The operator does not hold funds: only the contracts do.
+The operator is whoever runs the API server. For the hosted testnet and mainnet APIs that is the Charta project. If you run your own API, it is you. Each deal lives on one API, so you choose your operator by choosing which API you use. The operator does not hold funds: only the contracts do.
 
 The operator stores deal records in plaintext: the total amount, and for each leg the title, amount, terms, actor, observer and approver addresses, redaction lists, and the stealth envelope. The operator can read what it stores.
 

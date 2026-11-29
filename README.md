@@ -4,12 +4,12 @@
 
 Built for **QIE Hackathon 3.0 (Mainnet Edition)** — **Commerce & Real World** / **DeFi & Financial Infrastructure**.
 
-## Try it (hosted testnet)
+## Try it (hosted)
 
 - **Web app:** https://charta.pages.dev. Connect QIE Wallet on testnet. No API key or URL. The Transfers page has a **Get 100 test QUSDC** button.
 - **SDK:** `npm install charta-sdk ethers`, then `new ChartaClient({ signer })`. No URL or key: it finds the hosted API.
 - **MCP server:** `npx charta-mcp-server` with only `CHARTA_SIGNER_PRIVATE_KEY` set.
-- **Who runs it:** the hosted API (testnet 1983 only) is run by the Charta project on Railway. That operator can read the deal fields it stores. Run your own API (`npx charta-api`) to be your own operator.
+- **Who runs it:** the hosted APIs (testnet 1983 and mainnet 1990) are run by the Charta project on Railway. Mainnet moves real QUSDC. That operator can read the deal fields it stores. Run your own API (`npx charta-api`) to be your own operator.
 
 Coordinate multi-party B2B deals on **one shared transaction**. Scoped API views keep margins, unit prices, and unrelated legs away from counterparties who should not see them. Chain observers are not covered by scoped views. See [What is public](#what-is-public).
 
@@ -146,7 +146,7 @@ Deployed 2026-11-28 (second redeploy) from [`contracts/script/DeployQIE.s.sol`](
 
 ### Mainnet (`1990`)
 
-Deployed 2026-11-28 with the official QUSDC (`0x3F43DA82eC9A4f5285F10FaF1F26EcA7319E5DA5`). All five contracts are verified on Blockscout. Record: [`docs/handoffs/MAINNET-1990-DEPLOY-2026-11-28.md`](docs/handoffs/MAINNET-1990-DEPLOY-2026-11-28.md). No live mainnet deal has been run yet.
+Deployed 2026-11-28 with the official QUSDC (`0x3F43DA82eC9A4f5285F10FaF1F26EcA7319E5DA5`). All five contracts are verified on Blockscout. Record: [`docs/handoffs/MAINNET-1990-DEPLOY-2026-11-28.md`](docs/handoffs/MAINNET-1990-DEPLOY-2026-11-28.md). Live mainnet runs on 2026-11-29: a confidential transfer flow and an API deal settled end to end. Record: [`docs/handoffs/MAINNET-1990-E2E-2026-11-29.md`](docs/handoffs/MAINNET-1990-E2E-2026-11-29.md).
 - `ConfidentialDealVault`: `0x183A05b900ff91f2286151c6ED9a0b3F6bD7535f`
 - `DealClaimPlonkVerifier` `0xc50fEcd59F93458C296103aE69c8Ef88737e2586`, behind `ZKDealVerifierAdapter` `0xcF3b8e9B837D4dDb49eBC0f5aFD2597f0a4f5097`
 - `JoinSplitPlonkVerifier` `0x9DD950E5982E8baa0A09A212135C99eb6225e24D`, behind `JoinSplitVerifierAdapter` `0x0DF2bb94d8F079514c37a736D1b7AbE75D3Fc03C`

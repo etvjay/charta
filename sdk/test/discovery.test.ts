@@ -42,6 +42,19 @@ describe("zero-config client", () => {
     expect((calls[0].init.headers as Record<string, string>)["x-api-key"]).toBe("k1");
   });
 
+  it("picks the mainnet API when network is mainnet, and refuses to fall back to testnet", async () => {
+    const both = router({
+      [DEFAULT_CONFIG_URL]: () => json({ apiUrl: "https://test.example", mainnetApiUrl: "https://main.example/" }),
+      "https://main.example/api/deals": () => json({ deals: [] }),
+    });
+    await new ChartaClient({ signer: Wallet.createRandom(), network: "mainnet", fetchFn: both.fetchFn }).listDeals();
+    expect(both.calls.some((c) => c.url.startsWith("https://main.example/api/deals"))).toBe(true);
+    expect(both.calls.some((c) => c.url.startsWith("https://test.example"))).toBe(false);
+
+    const onlyTest = router({ [DEFAULT_CONFIG_URL]: () => json({ apiUrl: "https://test.example" }) });
+    await expect(new ChartaClient({ signer: Wallet.createRandom(), network: "mainnet", fetchFn: onlyTest.fetchFn }).listDeals()).rejects.toThrow(/mainnet/);
+  });
+
   it("explains itself when the config cannot be read or is unsafe", async () => {
     const down = router({ [DEFAULT_CONFIG_URL]: () => json({}, 503) });
     await expect(new ChartaClient({ signer: Wallet.createRandom(), fetchFn: down.fetchFn }).listDeals()).rejects.toThrow(/baseUrl/);

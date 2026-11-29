@@ -17,7 +17,7 @@ You need a little test QIE for gas. Get it from the QIE faucet. Test QUSDC is fr
 
 ## Use the web app
 
-Open the app at `/app` and connect QIE Wallet. There is no API URL or key to enter. Your wallet signature is your login, and you act as a limited user: you can create and read deals, but you cannot issue API keys, register webhooks, or verify QIE IDs. Switch the network toggle to Testnet to use the hosted API. The hosted API serves testnet only. The Transfers page also works on mainnet because it talks to the chain directly.
+Open the app at `/app` and connect QIE Wallet. There is no API URL or key to enter. Your wallet signature is your login, and you act as a limited user: you can create and read deals, but you cannot issue API keys, register webhooks, or verify QIE IDs. The network toggle at the top picks the hosted testnet or mainnet API. Mainnet moves real QUSDC, so start on testnet. The Transfers page talks to the chain directly and needs no API.
 
 ## Use the SDK
 

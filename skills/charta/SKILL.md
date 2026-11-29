@@ -12,7 +12,7 @@ Charta settles one multi-party deal in QUSDC on QIE. Each party reads only its o
 | Item | Value |
 |---|---|
 | Web app | https://charta.pages.dev (connect QIE Wallet, no key) |
-| Hosted API | Testnet 1983 only, wallet-only login, found through a public config file |
+| Hosted API | Testnet 1983 by default and mainnet 1990 with `network: "mainnet"` (SDK) or `CHARTA_API_URL` set to the mainnet API address (MCP). Wallet-only login, found through a public config file |
 | SDK | `npm install charta-sdk ethers` |
 | MCP server | `npx -y charta-mcp-server` (needs only `CHARTA_SIGNER_PRIVATE_KEY`) |
 | Own API | `npx charta-api` |
@@ -25,7 +25,7 @@ Charta settles one multi-party deal in QUSDC on QIE. Each party reads only its o
 ## Rules you must follow
 
 1. **Never print, log, or commit a private key or API key.** Read keys from the environment. Use a dedicated signer wallet with no other funds.
-2. **Mainnet moves real QUSDC.** Do not broadcast on chain 1990 unless the human has approved that exact action. Default to testnet 1983.
+2. **Mainnet moves real QUSDC.** Do not select mainnet or broadcast on chain 1990 unless the human has approved that exact action. Default to testnet 1983.
 3. **Who sees what.** Scoped views are access control in the API, not cryptography. Whoever runs the API (the operator) can read the deal fields it stores. Claim payouts and funding totals are public on chain. Say this to users plainly.
 4. **Do not invent amounts.** QUSDC has 6 decimals: 250.00 QUSDC is `"250000000"`.
 5. **Check the exact transfer before approving.** An approver sees only a digest on chain. Confirm amounts with the party that built the transfer.

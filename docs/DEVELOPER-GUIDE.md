@@ -12,7 +12,7 @@ import { Wallet } from "ethers";
 import { ChartaClient, encryptEnvelope, deriveStealthPrivateKey } from "charta-sdk";
 
 const signer = new Wallet(process.env.CHARTA_PRIVATE_KEY!);
-// No URL and no key: the client finds the hosted testnet API and signs with your wallet.
+// No URL and no key: the client finds the hosted testnet API and signs with your wallet. Pass network: "mainnet" for the hosted mainnet API (real QUSDC).
 // For your own API: new ChartaClient({ baseUrl, apiKey, signer }). Steps that need an
 // org key or the verifier role (QIE ID verification, key issuance) need your own API.
 const charta = new ChartaClient({ signer });

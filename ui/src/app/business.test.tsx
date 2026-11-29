@@ -3,7 +3,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { RouterProvider, createMemoryRouter } from "react-router-dom";
 import { AppLayout } from "./AppLayout";
-import { SessionProvider } from "./session";
+import { SessionProvider, useSession } from "./session";
 import { appChildren } from "./routes";
 import { ChartaApiError } from "../api/client";
 
@@ -93,5 +93,39 @@ describe("business onboarding page", () => {
     await fill(user);
     await user.click(screen.getByRole("button", { name: "Register business" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("already bound to another address");
+  });
+});
+
+describe("network switching and the API address", () => {
+  it("uses the mainnet API when one is published, unless the address was set by hand", async () => {
+    const { loadRuntimeConfig } = await import("../runtimeConfig");
+    await loadRuntimeConfig("https://cfg.example/config.json", (async () => ({ ok: true, json: async () => ({ apiUrl: "https://t.example", mainnetApiUrl: "https://m.example" }) })) as never);
+    const seen: string[] = [];
+    const client = { listDeals: vi.fn(async () => ({ deals: [], total: 0 })) };
+    function Probe() {
+      const s = useSession();
+      seen.push(s.baseUrl);
+      return (
+        <>
+          <button onClick={() => s.selectNetwork("mainnet")}>go main</button>
+          <button onClick={() => s.selectNetwork("testnet")}>go test</button>
+          <button onClick={() => s.setBaseUrl("https://mine.example")}>pin</button>
+        </>
+      );
+    }
+    const user = userEvent.setup();
+    render(
+      <SessionProvider makeClient={() => client as never} connectWallet={async () => signer}>
+        <Probe />
+      </SessionProvider>
+    );
+    expect(seen.at(-1)).toBe("https://t.example");
+    await user.click(screen.getByText("go main"));
+    expect(seen.at(-1)).toBe("https://m.example");
+    await user.click(screen.getByText("go test"));
+    expect(seen.at(-1)).toBe("https://t.example");
+    await user.click(screen.getByText("pin"));
+    await user.click(screen.getByText("go main"));
+    expect(seen.at(-1)).toBe("https://mine.example");
   });
 });

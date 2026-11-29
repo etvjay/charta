@@ -1,5 +1,6 @@
 export interface RuntimeConfig {
   apiUrl?: string;
+  mainnetApiUrl?: string;
   zkBaseUrl?: string;
 }
 
@@ -31,8 +32,10 @@ export async function loadRuntimeConfig(url: string | undefined = import.meta.en
     const body = (await res.json()) as Record<string, unknown>;
     const next: RuntimeConfig = {};
     const apiUrl = cleanUrl(body.apiUrl);
+    const mainnetApiUrl = cleanUrl(body.mainnetApiUrl);
     const zkBaseUrl = cleanUrl(body.zkBaseUrl);
     if (apiUrl) next.apiUrl = apiUrl;
+    if (mainnetApiUrl) next.mainnetApiUrl = mainnetApiUrl;
     if (zkBaseUrl) next.zkBaseUrl = zkBaseUrl;
     current = next;
   } catch {

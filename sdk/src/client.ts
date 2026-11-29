@@ -15,6 +15,8 @@ export interface QieClientConfig {
   apiKey?: string;
   /** Where to look up the hosted API address. Defaults to DEFAULT_CONFIG_URL. */
   configUrl?: string;
+  /** Which hosted API to look up: "testnet" (default) or "mainnet". Ignored when baseUrl is set. */
+  network?: "testnet" | "mainnet";
   signer: Signer;
   fetchFn?: typeof fetch;
 }
@@ -100,12 +102,19 @@ export class QieDealClient {
     this.baseUrlPromise ??= (async () => {
       if (this.config.baseUrl) return this.config.baseUrl.replace(/\/+$/, "");
       const url = this.config.configUrl ?? DEFAULT_CONFIG_URL;
-      const fail = () => new Error(`Could not find the Charta API. Pass baseUrl, or check that ${url} is reachable.`);
+      const mainnet = this.config.network === "mainnet";
+      const fail = () =>
+        new Error(
+          mainnet
+            ? `No hosted mainnet Charta API is listed at ${url}. Pass baseUrl for your own mainnet API.`
+            : `Could not find the Charta API. Pass baseUrl, or check that ${url} is reachable.`
+        );
       let apiUrl: unknown;
       try {
         const res = await this.fetchFn(url, { headers: { accept: "application/json" } });
         if (!res.ok) throw fail();
-        apiUrl = ((await res.json()) as { apiUrl?: unknown }).apiUrl;
+        const body = (await res.json()) as { apiUrl?: unknown; mainnetApiUrl?: unknown };
+        apiUrl = mainnet ? body.mainnetApiUrl : body.apiUrl;
       } catch {
         throw fail();
       }

@@ -117,7 +117,13 @@ export function SessionProvider({
   now = Date.now,
   initial,
 }: SessionProviderProps) {
-  const [baseUrl, setBaseUrl] = useState(initial?.baseUrl ?? defaultApiUrl());
+  const [baseUrl, setBaseUrlState] = useState(initial?.baseUrl ?? defaultApiUrl());
+  // Once the user (or the caller) fixes an API address, switching network must not replace it.
+  const baseUrlPinned = useRef(initial?.baseUrl !== undefined);
+  const setBaseUrl = useCallback((v: string) => {
+    baseUrlPinned.current = true;
+    setBaseUrlState(v);
+  }, []);
   const [apiKey, setApiKey] = useState(initial?.apiKey ?? "");
   const [network, setNetwork] = useState<NetworkKey>("testnet");
   const [chain, setChain] = useState<ChainConfig>(NETWORKS.testnet);
@@ -188,6 +194,10 @@ export function SessionProvider({
       selectNetwork: (key) => {
         setNetwork(key);
         setChain(NETWORKS[key]);
+        if (!baseUrlPinned.current) {
+          const next = key === "mainnet" ? getRuntimeConfig().mainnetApiUrl : defaultApiUrl();
+          if (next) setBaseUrlState(next);
+        }
       },
       chain,
       setChain,

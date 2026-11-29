@@ -46,7 +46,7 @@ Each delivery includes `X-QIE-Event`, `X-QIE-Timestamp`, and `X-QIE-Signature-25
 
 ## Hosted API
 
-The Charta project runs a hosted testnet API (chain 1983) with wallet-only login. The SDK, MCP server and web app find it through a public `config.json`. It is a convenience for trying Charta. Run your own API if you need to control who can read stored deal fields.
+The Charta project runs two hosted APIs with wallet-only login: testnet (chain 1983) and mainnet (chain 1990, real QUSDC). The SDK, MCP server and web app find it through a public `config.json`. It is a convenience for trying Charta. Run your own API if you need to control who can read stored deal fields.
 
 ## Operator settings
 

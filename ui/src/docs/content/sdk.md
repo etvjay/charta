@@ -18,7 +18,7 @@ const charta = new ChartaClient({ signer: new Wallet(process.env.CHARTA_PRIVATE_
 
 To use your own API, pass `baseUrl`. Add `apiKey` if your API issued one. You can also pass `configUrl` to point discovery at your own `config.json`.
 
-The hosted API serves QIE Testnet (chain 1983) and is run by the Charta project. Its operator can read the deal fields it stores. See "What is public".
+By default the client uses the hosted QIE Testnet API (chain 1983). Pass `network: "mainnet"` to use the hosted mainnet API (chain 1990), which moves real QUSDC. Both are run by the Charta project. Its operator can read the deal fields it stores. See "What is public".
 
 ## Client methods
 

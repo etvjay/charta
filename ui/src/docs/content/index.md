@@ -14,7 +14,7 @@ An agent can read the skill file at `/SKILL.md` (also `skills/charta/SKILL.md` i
 
 ## Status
 
-- Charta contracts are deployed and verified on QIE Mainnet (chain 1990, vault `0x183A05b900ff91f2286151c6ED9a0b3F6bD7535f`) and on QIE Testnet (chain 1983). No live mainnet deal has run yet.
+- Charta contracts are deployed and verified on QIE Mainnet (chain 1990, vault `0x183A05b900ff91f2286151c6ED9a0b3F6bD7535f`) and on QIE Testnet (chain 1983). A live mainnet deal has run end to end (fund, approve, relayed claim, receipt). See the mainnet record in the repository.
 - Scoped views are access control in the API. They are not cryptography.
 - The SDK (`charta-sdk`), the MCP server (`charta-mcp-server`) and the API (`charta-api`) are on npm.
-- A hosted testnet API and web app run at charta.pages.dev. Wallet-only login, no API key. The hosted API is run by the Charta project, so its operator can read the deal fields it stores.
+- A hosted web app runs at charta.pages.dev, with a hosted API for testnet and one for mainnet. Wallet-only login, no API key. The hosted APIs are run by the Charta project, so its operator can read the deal fields it stores.

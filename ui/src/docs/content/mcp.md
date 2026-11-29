@@ -18,7 +18,7 @@
 }
 ```
 
-Only the signer key is required. The server finds the hosted testnet API by itself. To use your own API, add `CHARTA_API_URL`, and `CHARTA_API_KEY` if it issued one.
+Only the signer key is required. The server finds the hosted testnet API by itself. The published MCP server uses testnet; to use the hosted mainnet API, which moves real QUSDC, set `CHARTA_API_URL` to the `mainnetApiUrl` in the public config file. To use your own API, add `CHARTA_API_URL`, and `CHARTA_API_KEY` if it issued one.
 
 Use a dedicated signer key with no other funds. An agent that holds the key can sign API requests as that wallet.
 

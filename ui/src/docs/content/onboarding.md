@@ -1,6 +1,6 @@
 # Onboard a business and get an API key
 
-A business can start with only a wallet. An API key is for systems and agents that run without a person. The steps below work on the hosted testnet API and on any API you run.
+A business can start with only a wallet. An API key is for systems and agents that run without a person. The steps below work on the hosted APIs (testnet and mainnet) and on any API you run.
 
 ## Steps
 

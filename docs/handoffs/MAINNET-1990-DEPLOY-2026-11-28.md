@@ -29,5 +29,5 @@ All five transactions succeeded (status `0x1`), using 6,519,684 gas in total.
 
 ## Not done
 
-- No live mainnet deal has been run. That needs QUSDC in a funded wallet and a separate approval.
+- Live mainnet runs happened later; see `MAINNET-1990-E2E-2026-11-29.md`.
 - Residual risks are unchanged: immutable verifiers, GPL verifiers, spend-ownership gap, public claim payouts. See `RESIDUAL-RISK-2026-11-28.md`.
