@@ -104,7 +104,7 @@ describe("encodePlonkProof", () => {
 });
 
 describe("request signing (SPEC B)", () => {
-  it("signs QIE-DEAL-API:METHOD:path:timestamp:nonce:bodySha256 over the exact body bytes", async () => {
+  it("signs the readable request message over the exact body bytes", async () => {
     const wallet = Wallet.createRandom();
     const { calls, fetchFn } = captureFetch({ dealId: "X" });
     const client = new QieDealClient({ baseUrl: "http://api.test/", apiKey: "k_test", signer: wallet, fetchFn });
@@ -116,7 +116,7 @@ describe("request signing (SPEC B)", () => {
     const sentBody = init.body as string;
     const headers = init.headers as Record<string, string>;
     const bodyHash = createHash("sha256").update(Buffer.from(sentBody, "utf8")).digest("hex");
-    const message = `QIE-DEAL-API:POST:/api/deals:${headers["x-auth-timestamp"]}:${headers["x-auth-nonce"]}:${bodyHash}`;
+    const message = ["Charta API request","This signs in to the Charta API. It is not a transaction, costs nothing and moves no funds.","",`Wallet: ${wallet.address.toLowerCase()}`,`Request: POST ${"/api/deals"}`,`Time: ${headers["x-auth-timestamp"]}`,`Nonce: ${headers["x-auth-nonce"]}`,`Body SHA-256: ${bodyHash}`].join("\n");
     expect(verifyMessage(message, headers["x-wallet-signature"])).toBe(wallet.address);
     expect(headers["x-wallet-address"]).toBe(wallet.address);
     expect(headers["x-api-key"]).toBe("k_test");
@@ -133,7 +133,7 @@ describe("request signing (SPEC B)", () => {
     expect(sent).toBe(JSON.stringify(input));
     const headers = calls[0].init.headers as Record<string, string>;
     const hash = createHash("sha256").update(sent, "utf8").digest("hex");
-    const message = `QIE-DEAL-API:POST:/api/deals:${headers["x-auth-timestamp"]}:${headers["x-auth-nonce"]}:${hash}`;
+    const message = ["Charta API request","This signs in to the Charta API. It is not a transaction, costs nothing and moves no funds.","",`Wallet: ${wallet.address.toLowerCase()}`,`Request: POST ${"/api/deals"}`,`Time: ${headers["x-auth-timestamp"]}`,`Nonce: ${headers["x-auth-nonce"]}`,`Body SHA-256: ${hash}`].join("\n");
     expect(verifyMessage(message, headers["x-wallet-signature"])).toBe(wallet.address);
   });
 
@@ -150,7 +150,7 @@ describe("request signing (SPEC B)", () => {
     const headers = init.headers as Record<string, string>;
     const emptyHash = createHash("sha256").update("").digest("hex");
     expect(emptyHash).toBe("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
-    const message = `QIE-DEAL-API:GET:/api/deals?limit=2:${headers["x-auth-timestamp"]}:${headers["x-auth-nonce"]}:${emptyHash}`;
+    const message = ["Charta API request","This signs in to the Charta API. It is not a transaction, costs nothing and moves no funds.","",`Wallet: ${wallet.address.toLowerCase()}`,`Request: GET ${"/api/deals?limit=2"}`,`Time: ${headers["x-auth-timestamp"]}`,`Nonce: ${headers["x-auth-nonce"]}`,`Body SHA-256: ${emptyHash}`].join("\n");
     expect(verifyMessage(message, headers["x-wallet-signature"])).toBe(wallet.address);
   });
 });

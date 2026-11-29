@@ -107,7 +107,7 @@ Approvals are per transfer. Each approver calls `approveTransfer(dealId, legInde
 Every authenticated request sends five headers: `x-api-key`, `x-wallet-address`, `x-wallet-signature`, `x-auth-timestamp`, and `x-auth-nonce`. The SDK sets them. If you sign requests yourself:
 
 1. Serialize the body once and hash the exact bytes you will send: `bodySha256` is the lowercase hex SHA-256 of those bytes. With no body, use the SHA-256 of the empty string.
-2. Build the message `QIE-DEAL-API:${METHOD}:${pathWithQuery}:${timestamp}:${nonce}:${bodySha256}`. `METHOD` is uppercase. `pathWithQuery` is the path and query string exactly as sent.
+2. Build the readable message: lines `Charta API request`, `This signs in to the Charta API. It is not a transaction, costs nothing and moves no funds.`, an empty line, then `Wallet: <lowercase address>`, `Request: <METHOD> <pathWithQuery>`, `Time: <timestamp>`, `Nonce: <nonce>` and `Body SHA-256: <bodySha256>`, joined with newlines. `METHOD` is uppercase. `pathWithQuery` is the path and query string exactly as sent. The older `QIE-DEAL-API:${METHOD}:${pathWithQuery}:${timestamp}:${nonce}:${bodySha256}` message is still accepted.
 3. Sign it with EIP-191 `personal_sign`, and send the same body bytes. Do not re-serialize the body.
 
 Changing the body, path, query, or method after signing invalidates the request.

@@ -46,6 +46,27 @@ export function buildAuthChallenge(
   return `QIE-DEAL-API:${method.toUpperCase()}:${url}:${timestampRaw}:${nonce}:${bodySha256Hex(rawBody)}`;
 }
 
+/** Readable message that wallets show in full. The legacy QIE-DEAL-API format is still accepted. */
+export function buildReadableChallenge(
+  wallet: string,
+  method: string,
+  url: string,
+  timestampRaw: string,
+  nonce: string,
+  rawBody: Buffer | undefined
+): string {
+  return [
+    "Charta API request",
+    "This signs in to the Charta API. It is not a transaction, costs nothing and moves no funds.",
+    "",
+    `Wallet: ${wallet.toLowerCase()}`,
+    `Request: ${method.toUpperCase()} ${url}`,
+    `Time: ${timestampRaw}`,
+    `Nonce: ${nonce}`,
+    `Body SHA-256: ${bodySha256Hex(rawBody)}`,
+  ].join("\n");
+}
+
 export async function verifyDualFactorAuth(
   req: FastifyRequest,
   keySource: ApiKeyService | Record<string, ApiKeyIdentity>,
@@ -123,11 +144,13 @@ export async function verifyDualFactorAuth(
     throw new AuthError("Expired or invalid auth timestamp");
   }
 
-  const challenge = buildAuthChallenge(req.method, req.url, timestampRaw, nonce, req.rawBody);
+  const readable = buildReadableChallenge(walletAddress, req.method, req.url, timestampRaw, nonce, req.rawBody);
+  const legacy = buildAuthChallenge(req.method, req.url, timestampRaw, nonce, req.rawBody);
 
   let recovered: string;
   try {
-    recovered = verifyMessage(challenge, signature);
+    recovered = verifyMessage(readable, signature);
+    if (recovered.toLowerCase() !== walletAddress.toLowerCase()) recovered = verifyMessage(legacy, signature);
   } catch {
     throw new AuthError("Malformed wallet signature");
   }

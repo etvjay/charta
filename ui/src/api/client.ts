@@ -112,10 +112,21 @@ export class ChartaClient {
     const timestamp = Date.now().toString();
     const nonce = hexlify(randomBytes(8));
     const bodySha256 = sha256(toUtf8Bytes(bodyText)).slice(2);
-    const message = `QIE-DEAL-API:${method}:${pathWithQuery}:${timestamp}:${nonce}:${bodySha256}`;
+    const walletAddress = await this.config.signer.getAddress();
+    // Readable text so the wallet shows what is being signed. The API still accepts the older QIE-DEAL-API format.
+    const message = [
+      "Charta API request",
+      "This signs in to the Charta API. It is not a transaction, costs nothing and moves no funds.",
+      "",
+      `Wallet: ${walletAddress.toLowerCase()}`,
+      `Request: ${method.toUpperCase()} ${pathWithQuery}`,
+      `Time: ${timestamp}`,
+      `Nonce: ${nonce}`,
+      `Body SHA-256: ${bodySha256}`,
+    ].join("\n");
     return {
       ...(this.config.apiKey ? { "x-api-key": this.config.apiKey } : {}),
-      "x-wallet-address": await this.config.signer.getAddress(),
+      "x-wallet-address": walletAddress,
       "x-wallet-signature": await this.config.signer.signMessage(message),
       "x-auth-timestamp": timestamp,
       "x-auth-nonce": nonce,

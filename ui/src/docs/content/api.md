@@ -11,7 +11,7 @@ Every authenticated request sends `x-wallet-address`, `x-wallet-signature`, `x-a
 If you sign requests yourself:
 
 1. Hash the exact body bytes you will send. `bodySha256` is the lowercase hex SHA-256 of those bytes. With no body, use the SHA-256 of the empty string.
-2. Build the message `QIE-DEAL-API:${METHOD}:${pathWithQuery}:${timestamp}:${nonce}:${bodySha256}`. `METHOD` is uppercase.
+2. Build the readable message: lines `Charta API request`, `This signs in to the Charta API. It is not a transaction, costs nothing and moves no funds.`, an empty line, then `Wallet: <lowercase address>`, `Request: <METHOD> <pathWithQuery>`, `Time: <timestamp>`, `Nonce: <nonce>` and `Body SHA-256: <bodySha256>`, joined with newlines. `METHOD` is uppercase. The older `QIE-DEAL-API:${METHOD}:${pathWithQuery}:${timestamp}:${nonce}:${bodySha256}` message is still accepted.
 3. Sign it with EIP-191 `personal_sign` and send the same body bytes.
 
 Changing the body, path, query, or method after signing invalidates the request.

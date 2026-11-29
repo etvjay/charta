@@ -134,7 +134,17 @@ export class QieDealClient {
     const walletAddress = await this.config.signer.getAddress();
     // SPEC B: the body hash covers the exact bytes sent. An empty body hashes to SHA-256("").
     const bodySha256 = createHash("sha256").update(bodyText, "utf8").digest("hex");
-    const message = `QIE-DEAL-API:${method.toUpperCase()}:${pathWithQuery}:${timestamp}:${nonce}:${bodySha256}`;
+    // Readable text so the wallet shows what is being signed. Needs charta-api 0.1.3 or newer.
+    const message = [
+      "Charta API request",
+      "This signs in to the Charta API. It is not a transaction, costs nothing and moves no funds.",
+      "",
+      `Wallet: ${walletAddress.toLowerCase()}`,
+      `Request: ${method.toUpperCase()} ${pathWithQuery}`,
+      `Time: ${timestamp}`,
+      `Nonce: ${nonce}`,
+      `Body SHA-256: ${bodySha256}`,
+    ].join("\n");
     const signature = await this.config.signer.signMessage(message);
 
     return {

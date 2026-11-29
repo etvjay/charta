@@ -43,6 +43,24 @@ describe("SPEC B: body-bound request signatures", () => {
     expect(res.statusCode).toBe(201);
   });
 
+  it("accepts the readable message format too", async () => {
+    const wallet = Wallet.createRandom();
+    const app = await appFor(wallet);
+    await establishBuyer(app, wallet);
+    const body = issueBody(wallet);
+    const headers = await signAuthHeaders(wallet, ORIG_KEY, "POST", ISSUE_PATH, body, { readable: true });
+    const res = await app.inject({ method: "POST", url: ISSUE_PATH, headers, payload: body });
+    expect(res.statusCode).toBe(201);
+  });
+
+  it("rejects a readable signature made over a different body", async () => {
+    const wallet = Wallet.createRandom();
+    const app = await appFor(wallet);
+    const headers = await signAuthHeaders(wallet, ORIG_KEY, "POST", ISSUE_PATH, issueBody(wallet, "buyer.qie"), { readable: true });
+    const res = await app.inject({ method: "POST", url: ISSUE_PATH, headers, payload: issueBody(wallet, "attacker.qie") });
+    expect(res.statusCode).toBe(401);
+  });
+
   it("rejects a signature made over a different body", async () => {
     const wallet = Wallet.createRandom();
     const app = await appFor(wallet);

@@ -1,6 +1,6 @@
 {
   "name": "charta-sdk",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "TypeScript SDK for the Charta scoped deal API on QIE: create deals, read scoped views, approve, claim, and verify receipts.",
   "type": "module",
   "main": "./dist/index.js",

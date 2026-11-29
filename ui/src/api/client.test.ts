@@ -19,7 +19,7 @@ describe("ChartaClient", () => {
     const [url, init] = fetchFn.mock.calls[0];
     expect(url).toBe("http://api.test/api/deals/d1/view");
     const h = init!.headers as Record<string, string>;
-    const challenge = `QIE-DEAL-API:GET:/api/deals/d1/view:${h["x-auth-timestamp"]}:${h["x-auth-nonce"]}:${sha256(toUtf8Bytes("")).slice(2)}`;
+    const challenge = ["Charta API request","This signs in to the Charta API. It is not a transaction, costs nothing and moves no funds.","",`Wallet: ${wallet.address.toLowerCase()}`,`Request: GET ${"/api/deals/d1/view"}`,`Time: ${h["x-auth-timestamp"]}`,`Nonce: ${h["x-auth-nonce"]}`,`Body SHA-256: ${sha256(toUtf8Bytes("")).slice(2)}`].join("\n");
     expect(verifyMessage(challenge, h["x-wallet-signature"])).toBe(wallet.address);
     expect(h["x-wallet-address"]).toBe(wallet.address);
     expect(h["x-api-key"]).toBe("k1");
@@ -70,7 +70,7 @@ describe("ChartaClient", () => {
     expect(init!.method).toBe("POST");
     const h = init!.headers as Record<string, string>;
     expect(init!.body).toBe(JSON.stringify(input));
-    const challenge = `QIE-DEAL-API:POST:/api/deals:${h["x-auth-timestamp"]}:${h["x-auth-nonce"]}:${sha256(toUtf8Bytes(init!.body as string)).slice(2)}`;
+    const challenge = ["Charta API request","This signs in to the Charta API. It is not a transaction, costs nothing and moves no funds.","",`Wallet: ${wallet.address.toLowerCase()}`,`Request: POST ${"/api/deals"}`,`Time: ${h["x-auth-timestamp"]}`,`Nonce: ${h["x-auth-nonce"]}`,`Body SHA-256: ${sha256(toUtf8Bytes(init!.body as string)).slice(2)}`].join("\n");
     expect(verifyMessage(challenge, h["x-wallet-signature"])).toBe(wallet.address);
     expect(h["content-type"]).toBe("application/json");
     expect(h["idempotency-key"]).toBe("idem-1");
