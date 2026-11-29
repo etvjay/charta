@@ -1,6 +1,6 @@
 {
   "name": "charta-mcp-server",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "MCP server that lets AI agents create and read Charta deals on QIE.",
   "type": "module",
   "bin": {
@@ -14,7 +14,7 @@
     "prepublishOnly": "npm run build"
   },
   "dependencies": {
-    "charta-sdk": "^0.1.1",
+    "charta-sdk": "^0.1.2",
     "ethers": "^6.13.4"
   },
   "devDependencies": {

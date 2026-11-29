@@ -15,7 +15,8 @@ if (!privateKey) {
 }
 
 const signer = new Wallet(privateKey);
-const client = new ChartaClient({ baseUrl, apiKey, signer });
+const network = process.env.CHARTA_NETWORK === "mainnet" ? "mainnet" : undefined;
+const client = new ChartaClient({ baseUrl, apiKey, signer, network });
 const server = new ChartaMcpServer(client);
 
 const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });

@@ -12,7 +12,7 @@ Charta settles one multi-party deal in QUSDC on QIE. Each party reads only its o
 | Item | Value |
 |---|---|
 | Web app | https://charta.pages.dev (connect QIE Wallet, no key) |
-| Hosted API | Testnet 1983 by default and mainnet 1990 with `network: "mainnet"` (SDK) or `CHARTA_API_URL` set to the mainnet API address (MCP). Wallet-only login, found through a public config file |
+| Hosted API | Testnet 1983 by default and mainnet 1990 with `network: "mainnet"` (SDK) or `CHARTA_NETWORK=mainnet` (MCP). Wallet-only login, found through a public config file |
 | SDK | `npm install charta-sdk ethers` |
 | MCP server | `npx -y charta-mcp-server` (needs only `CHARTA_SIGNER_PRIVATE_KEY`) |
 | Own API | `npx charta-api` |
