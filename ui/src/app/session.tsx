@@ -83,7 +83,7 @@ export interface Session {
   remember(dealId: string): void;
   views: Record<string, ScopedDealView>;
   walletChainId: number | null;
-  switchWalletNetwork(): Promise<void>;
+  switchWalletNetwork(key?: NetworkKey): Promise<void>;
   addNetwork(): Promise<void>;
   transferOps: TransferOps;
   noteKey: NoteKey | null;
@@ -181,7 +181,8 @@ export function SessionProvider({
     await readWalletChain();
   }, [signer, chain.chainId, listWallets, readWalletChain]);
 
-  const switchWalletNetwork = useCallback(async () => {
+  const switchWalletNetwork = useCallback(async (key?: NetworkKey) => {
+    const targetChainId = key ? NETWORKS[key].chainId : chain.chainId;
     const provider = signer?.provider as { send?: (m: string, p: unknown[]) => Promise<unknown> } | null | undefined;
     if (!provider?.send) throw new Error("This wallet cannot switch networks from here. Switch in the wallet.");
     const adapter = {
@@ -189,10 +190,10 @@ export function SessionProvider({
       on() {},
       removeListener() {},
     };
-    if (chain.chainId === 1990 || chain.chainId === 1983) {
-      await switchToQieNetwork(adapter, chain.chainId === 1990 ? "mainnet" : "testnet");
+    if (targetChainId === 1990 || targetChainId === 1983) {
+      await switchToQieNetwork(adapter, targetChainId === 1990 ? "mainnet" : "testnet");
     } else {
-      await provider.send("wallet_switchEthereumChain", [{ chainId: "0x" + chain.chainId.toString(16) }]);
+      await provider.send("wallet_switchEthereumChain", [{ chainId: "0x" + targetChainId.toString(16) }]);
     }
     await readWalletChain();
   }, [signer, chain.chainId, readWalletChain]);
@@ -228,6 +229,7 @@ export function SessionProvider({
       setApiKey,
       network,
       selectNetwork: (key) => {
+        if (signer) switchWalletNetwork(key).catch(() => {});
         setNetwork(key);
         setChain(NETWORKS[key]);
         if (!baseUrlPinned.current) {

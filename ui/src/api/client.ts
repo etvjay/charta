@@ -11,6 +11,8 @@ export interface ChartaClientConfig {
   apiKey: string;
   signer: RequestSigner;
   fetchFn?: typeof fetch;
+  /** Sign in once and reuse a session token. Off unless set. */
+  useSessions?: boolean;
 }
 
 export type LegRole = "ORIGINATOR" | "ACTOR" | "APPROVER" | "OBSERVER";
@@ -176,7 +178,7 @@ export class ChartaClient {
   private async request<T>(method: string, pathWithQuery: string, body?: unknown, idempotencyKey?: string): Promise<T> {
     // Serialize once. The hash and the bytes sent are the same string.
     const bodyText = body !== undefined ? JSON.stringify(body) : undefined;
-    const sessionAllowed = !this.config.apiKey && !NEEDS_SIGNATURE.some((p) => p.test(pathWithQuery));
+    const sessionAllowed = this.config.useSessions === true && !this.config.apiKey && !NEEDS_SIGNATURE.some((p) => p.test(pathWithQuery));
     const build = async (useSession: boolean): Promise<{ headers: Record<string, string>; usedSession: boolean }> => {
       const auth = useSession ? await this.sessionHeaders() : null;
       return {

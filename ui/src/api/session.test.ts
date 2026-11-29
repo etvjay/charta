@@ -22,9 +22,20 @@ function server(opts: { sessionStatus?: number; expireFirst?: boolean } = {}) {
   return { fetchFn, calls, sessionCount: () => sessions };
 }
 
-const mk = (wallet: { getAddress(): Promise<string>; signMessage(m: string): Promise<string> }, base: string, fetchFn: typeof fetch) => new ChartaClient({ baseUrl: base, apiKey: "", signer: wallet, fetchFn });
+const mk = (wallet: { getAddress(): Promise<string>; signMessage(m: string): Promise<string> }, base: string, fetchFn: typeof fetch) => new ChartaClient({ baseUrl: base, apiKey: "", signer: wallet, fetchFn, useSessions: true });
 
 describe("wallet session in the UI client", () => {
+  it("signs every request when sessions are not switched on", async () => {
+    const wallet = Wallet.createRandom();
+    const s = server();
+    const signSpy = vi.spyOn(wallet, "signMessage");
+    const client = new ChartaClient({ baseUrl: "http://off.test", apiKey: "", signer: wallet, fetchFn: s.fetchFn as never });
+    await client.listDeals();
+    await client.listDeals();
+    expect(signSpy).toHaveBeenCalledTimes(2);
+    expect(s.calls.some((c) => c.url.endsWith("/api/auth/session"))).toBe(false);
+  });
+
   it("signs once, then reuses the token across requests and client instances", async () => {
     const wallet = Wallet.createRandom();
     const s = server();

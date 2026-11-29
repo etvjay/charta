@@ -5,7 +5,7 @@ The API serves its own spec at `/openapi.json` and a browsable page at `/docs`.
 
 ## Wallet sessions
 
-On an API that allows wallet-only login, a wallet can sign once and then call the API without signing each request. Send `POST /api/auth/session` with the normal signed headers and no API key. The response is `{ token, expiresAt }` (one hour). Send the token as the `x-session-token` header instead of the signature headers. The token only works for the wallet that made it, never with an API key, and not on the key, QIE ID and session routes, which always need a fresh signature. If the API answers 401 with "Invalid or expired session", start a new session. The web app does this for you. Set `SESSION_SECRET` on your own API so sessions survive a restart.
+On an API that allows wallet-only login, a wallet can sign once and then call the API without signing each request. Send `POST /api/auth/session` with the normal signed headers and no API key. The response is `{ token, expiresAt }` (one hour). Send the token as the `x-session-token` header instead of the signature headers. The token only works for the wallet that made it, never with an API key, and not on the key, QIE ID and session routes, which always need a fresh signature. If the API answers 401 with "Invalid or expired session", start a new session. The web app signs each request and does not use sessions, so switching between Testnet and Mainnet always asks for a signature on the right network. Clients can opt in. Set `SESSION_SECRET` on your own API so sessions survive a restart.
 
 ## Authentication
 

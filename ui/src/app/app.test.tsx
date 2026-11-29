@@ -327,6 +327,22 @@ describe("wallet network", () => {
   });
 });
 
+describe("network toggle and the wallet", () => {
+  it("asks the wallet to move to the network picked at the top", async () => {
+    const user = userEvent.setup();
+    const send = vi.fn(async (m: string, _p: unknown[]) => (m === "eth_chainId" ? "0x7bf" : null));
+    const signerOn = { ...(signer as object), provider: { send } } as never;
+    const client = { listDeals: vi.fn(async () => ({ deals: [], total: 0 })), getView: vi.fn(), createDeal: vi.fn(), relayClaim: vi.fn(), getReceipt: vi.fn() };
+    const router = createMemoryRouter(
+      [{ path: "/app", element: (<SessionProvider makeClient={() => client as never} initial={{ baseUrl: "http://x", apiKey: "k", signer: signerOn, address: ADDR }}><AppLayout /></SessionProvider>), children: appChildren }],
+      { initialEntries: ["/app"] }
+    );
+    render(<RouterProvider router={router} />);
+    await user.click(screen.getByRole("button", { name: "Mainnet" }));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("wallet_switchEthereumChain", [{ chainId: "0x7c6" }]));
+  });
+});
+
 describe("transfers page", () => {
   const NOTE = { dealId: "0x" + "12".repeat(32), legIndex: 0, stealthAddress: ADDR, amountBaseUnits: "42000000", salt: "111", secret: "222" };
   const ops = () => ({
