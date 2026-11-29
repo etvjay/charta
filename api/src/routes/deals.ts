@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ApiKeyIdentity, CreateDealInput } from "../domain/types.js";
 import type { DbClient } from "../db/client.js";
 import { verifyDualFactorAuth, AuthError } from "../auth/dualFactorAuth.js";
-import { ApiKeyService, type OrgRole } from "../auth/apiKeyService.js";
+import { ApiKeyService, type ManagedApiKey, type OrgRole } from "../auth/apiKeyService.js";
 import { RateLimiter } from "../middleware/rateLimiter.js";
 import { DealService, HttpError } from "../services/dealService.js";
 import { ReceiptService } from "../services/receiptService.js";
@@ -233,7 +233,7 @@ async function authenticateAndRateLimit(
   reply: FastifyReply,
   deps: RouteDeps,
   allowedRoles?: OrgRole[]
-): Promise<ApiKeyIdentity | null> {
+): Promise<ManagedApiKey | null> {
   try {
     const ipRl = await deps.rateLimiter.consume(`ip:${req.ip}`);
     if (!ipRl.allowed) {
@@ -260,13 +260,28 @@ async function authenticateAndRateLimit(
   }
 }
 
+/**
+ * Onboarding routes accept ORG_ADMIN keys and wallet-only callers. A wallet-only caller is the only OPERATOR
+ * allowed in: an issued OPERATOR key must not gain admin routes. The handlers still bind every action to the
+ * caller's own address.
+ */
+async function authenticateOnboarding(req: FastifyRequest, reply: FastifyReply, deps: RouteDeps) {
+  const caller = await authenticateAndRateLimit(req, reply, deps, ["ORG_ADMIN", "OPERATOR"]);
+  if (!caller) return null;
+  if (caller.role === "OPERATOR" && !caller.keyId.startsWith("wallet:")) {
+    reply.code(403).send({ error: "Forbidden: role OPERATOR lacks permission" });
+    return null;
+  }
+  return caller;
+}
+
 export function registerDealRoutes(app: FastifyInstance, deps: RouteDeps) {
   // Org API Key Management
   app.post<{ Body: { actorAddress: string; qieId: string; role: OrgRole } }>(
     "/api/orgs/keys",
     { schema: issueKeySchema },
     async (req, reply) => {
-      const caller = await authenticateAndRateLimit(req, reply, deps, ["ORG_ADMIN"]);
+      const caller = await authenticateOnboarding(req, reply, deps);
       if (!caller) return;
       const { actorAddress, qieId, role } = req.body;
       if (actorAddress.toLowerCase() !== caller.actorAddress.toLowerCase()) {
@@ -276,6 +291,10 @@ export function registerDealRoutes(app: FastifyInstance, deps: RouteDeps) {
       const profile = await deps.qieIdService.resolveQieId(qieId);
       if (!profile || profile.actorAddress.toLowerCase() !== caller.actorAddress.toLowerCase()) {
         return reply.code(403).send({ error: "qieId must be an established QIE ID bound to the caller's address" });
+      }
+      // Self-serve callers get a key only after a verifier has verified the QIE ID. ORG_ADMIN keys already passed that gate.
+      if (caller.role === "OPERATOR" && profile.operatorVerifiedAt === null) {
+        return reply.code(403).send({ error: "QIE ID must be verified by a verifier before a key can be issued" });
       }
       const issued = await deps.apiKeyService.issueKey(actorAddress, profile.qieId, role);
       return reply.code(201).send(issued);
@@ -289,7 +308,7 @@ export function registerDealRoutes(app: FastifyInstance, deps: RouteDeps) {
   });
 
   app.delete<{ Params: { keyId: string } }>("/api/orgs/keys/:keyId", async (req, reply) => {
-    const caller = await authenticateAndRateLimit(req, reply, deps, ["ORG_ADMIN"]);
+    const caller = await authenticateOnboarding(req, reply, deps);
     if (!caller) return;
     const ok = await deps.apiKeyService.revokeKey(req.params.keyId, caller.actorAddress);
     if (!ok) return reply.code(404).send({ error: "API key not found or not owned by caller" });
@@ -523,7 +542,7 @@ export function registerDealRoutes(app: FastifyInstance, deps: RouteDeps) {
   app.post<{
     Body: { qieId: string; legalName: string; jurisdiction: string; spendingPubKey: string };
   }>("/api/orgs/establish", { schema: establishBusinessSchema }, async (req, reply) => {
-    const caller = await authenticateAndRateLimit(req, reply, deps, ["ORG_ADMIN"]);
+    const caller = await authenticateOnboarding(req, reply, deps);
     if (!caller) return;
     try {
       const kycVerified = deps.qiePassAdapter
@@ -558,7 +577,7 @@ export function registerDealRoutes(app: FastifyInstance, deps: RouteDeps) {
 
   // Operator verification. Only verified QIE IDs may receive payouts (deal legs that name them).
   app.post<{ Params: { qieId: string } }>("/api/qie-id/:qieId/verify", async (req, reply) => {
-    const caller = await authenticateAndRateLimit(req, reply, deps, ["ORG_ADMIN"]);
+    const caller = await authenticateOnboarding(req, reply, deps);
     if (!caller) return;
     const verifiers = (deps.verifierAddresses ?? []).map((address) => address.toLowerCase());
     if (!verifiers.includes(caller.actorAddress.toLowerCase())) {

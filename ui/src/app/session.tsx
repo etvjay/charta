@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { Signer } from "ethers";
 import {
   ChartaClient,
+  type BusinessProfile,
   type CreateDealInput,
   type CreateDealResponse,
   type DealSummary,
@@ -22,6 +23,10 @@ export interface ClientLike {
   createDeal(input: CreateDealInput, idempotencyKey?: string): Promise<CreateDealResponse>;
   relayClaim(dealId: string, payload: RelayClaimPayload): Promise<{ txHash: string }>;
   getReceipt(dealId: string, legIndex: number): Promise<Record<string, unknown>>;
+  establishBusiness(input: { qieId: string; legalName: string; jurisdiction: string; spendingPubKey: string }): Promise<BusinessProfile>;
+  resolveQieId(qieId: string): Promise<BusinessProfile>;
+  issueApiKey(actorAddress: string, qieId: string, role: "ORG_ADMIN" | "OPERATOR" | "AUDITOR" | "ERP_SERVICE"): Promise<{ keyId: string; rawApiKey: string; role: string }>;
+  listApiKeys(): Promise<{ keys: Array<{ keyId: string; role?: string; revoked?: boolean; createdAt?: string }> }>;
 }
 
 export interface ChainOps {

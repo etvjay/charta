@@ -5,11 +5,13 @@ import { LegPage } from "./pages/LegPage";
 import { NewDealPage } from "./pages/NewDealPage";
 import { TransfersPage } from "./pages/TransfersPage";
 import { OpenDealPage } from "./pages/OpenDealPage";
+import { BusinessPage } from "./pages/BusinessPage";
 
 export const appChildren: RouteObject[] = [
   { index: true, element: <OpenDealPage /> },
   { path: "settings", element: <SettingsPage /> },
   { path: "transfers", element: <TransfersPage /> },
+  { path: "business", element: <BusinessPage /> },
   { path: "deals/new", element: <NewDealPage /> },
   { path: "deals/:id", element: <DealPage /> },
   { path: "deals/:id/legs/:n", element: <LegPage /> },

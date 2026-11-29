@@ -8,6 +8,10 @@ Charta coordinates multi-party B2B deals on one shared transaction on QIE. Each 
 - **Developers:** install the SDK and create your first deal on testnet, or run your own API.
 - **Integrators:** the REST API, request signing, webhooks, and the MCP server for agents.
 
+## For agents
+
+An agent can read the skill file at `/SKILL.md` (also `skills/charta/SKILL.md` in the repository). It lists the install steps, the onboarding steps, and the safety rules.
+
 ## Status
 
 - Charta contracts are deployed and verified on QIE Mainnet (chain 1990, vault `0x183A05b900ff91f2286151c6ED9a0b3F6bD7535f`) and on QIE Testnet (chain 1983). No live mainnet deal has run yet.

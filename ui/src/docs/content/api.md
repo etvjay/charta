@@ -4,7 +4,7 @@ The API serves its own spec at `/openapi.json` and a browsable page at `/docs`.
 
 ## Authentication
 
-Every authenticated request sends `x-wallet-address`, `x-wallet-signature`, `x-auth-timestamp`, and `x-auth-nonce`. It also sends `x-api-key` when you have a key. An API started with `ALLOW_WALLET_ONLY_AUTH=true` (the hosted one is) accepts a signature with no key and treats the caller as a limited user: no key issuance, webhooks, or QIE ID administration. The SDK sets all of this.
+Every authenticated request sends `x-wallet-address`, `x-wallet-signature`, `x-auth-timestamp`, and `x-auth-nonce`. It also sends `x-api-key` when you have a key. An API started with `ALLOW_WALLET_ONLY_AUTH=true` (the hosted one is) accepts a signature with no key and treats the caller as a limited user. That user can register its own QIE ID and, once a verifier has verified it, create API keys for itself. It cannot register webhooks or verify QIE IDs unless its wallet is a listed verifier. See "Onboard a business". The SDK sets all of this.
 
 ## Request signing
 

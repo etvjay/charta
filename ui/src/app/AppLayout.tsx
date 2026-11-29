@@ -45,6 +45,7 @@ export function AppLayout() {
           </NavLink>
           <NavLink to="/app/deals/new">New deal</NavLink>
           <NavLink to="/app/transfers">Transfers</NavLink>
+          <NavLink to="/app/business">Business</NavLink>
         </nav>
         <div className="app-top-right">
           <div role="group" aria-label="Choose network" className="app-seg">

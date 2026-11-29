@@ -14,6 +14,7 @@ export const DOCS_NAV: NavSection[] = [
     items: [
       { title: "Introduction", path: "/docs" },
       { title: "Quickstart", path: "/docs/quickstart" },
+      { title: "Onboard a business", path: "/docs/onboarding" },
     ],
   },
   {

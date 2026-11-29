@@ -51,6 +51,15 @@ export interface DealSummary {
   createdAt: string;
 }
 
+export interface BusinessProfile {
+  qieId: string;
+  actorAddress: string;
+  legalName: string;
+  jurisdiction: string;
+  operatorVerifiedAt: string | null;
+  [key: string]: unknown;
+}
+
 export interface CreateDealInput {
   dealId: string;
   dealSalt?: string;
@@ -158,5 +167,21 @@ export class ChartaClient {
 
   getReceipt(dealId: string, legIndex: number): Promise<Record<string, unknown>> {
     return this.request("GET", `/api/deals/${encodeURIComponent(dealId)}/receipt?legIndex=${legIndex}`);
+  }
+
+  establishBusiness(input: { qieId: string; legalName: string; jurisdiction: string; spendingPubKey: string }): Promise<BusinessProfile> {
+    return this.request("POST", "/api/orgs/establish", input);
+  }
+
+  resolveQieId(qieId: string): Promise<BusinessProfile> {
+    return this.request("GET", `/api/qie-id/${encodeURIComponent(qieId)}`);
+  }
+
+  issueApiKey(actorAddress: string, qieId: string, role: "ORG_ADMIN" | "OPERATOR" | "AUDITOR" | "ERP_SERVICE"): Promise<{ keyId: string; rawApiKey: string; role: string }> {
+    return this.request("POST", "/api/orgs/keys", { actorAddress, qieId, role });
+  }
+
+  listApiKeys(): Promise<{ keys: Array<{ keyId: string; role?: string; revoked?: boolean; createdAt?: string }> }> {
+    return this.request("GET", "/api/orgs/keys");
   }
 }

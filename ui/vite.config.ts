@@ -59,6 +59,9 @@ function llmsTxt(): Plugin {
         fileName: "llms.txt",
         source: `# Charta\n\n> Confidential multiparty deal settlement on QIE.\n\n${parts.join("\n\n")}`,
       });
+      // The agent skill lives in skills/charta; the site serves it at /SKILL.md so an agent can fetch it by URL.
+      const skill = resolve(__dirname, "../skills/charta/SKILL.md");
+      if (existsSync(skill)) this.emitFile({ type: "asset", fileName: "SKILL.md", source: readFileSync(skill, "utf8") });
     },
   };
 }
