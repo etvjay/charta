@@ -27,7 +27,7 @@ const created = {
   totalAmountBaseUnits: "42000000", expiresAt: 1900000000, commitments: ["0x" + "44".repeat(32)], legThresholds: [1],
 };
 
-function mount(path: string, opts: { view?: ScopedDealView; connected?: boolean; transferOps?: unknown; noKey?: boolean; deals?: unknown[]; listFails?: boolean; getView?: ReturnType<typeof vi.fn>; connectWallet?: () => Promise<never> } = {}) {
+function mount(path: string, opts: { view?: ScopedDealView; connected?: boolean; transferOps?: unknown; noKey?: boolean; deals?: unknown[]; listFails?: boolean; getView?: ReturnType<typeof vi.fn>; connectWallet?: (id?: string) => Promise<never>; listWallets?: () => Promise<unknown[]> } = {}) {
   const client = {
     listDeals: opts.listFails ? vi.fn().mockRejectedValue(new ChartaApiError(0, "Could not reach the API")) : vi.fn(async () => ({ deals: opts.deals ?? [], total: (opts.deals ?? []).length })),
     getView: opts.getView ?? vi.fn(async () => opts.view ?? viewOf([leg("ACTOR")])),
@@ -46,7 +46,7 @@ function mount(path: string, opts: { view?: ScopedDealView; connected?: boolean;
     [{
       path: "/app",
       element: (
-        <SessionProvider makeClient={() => client as never} connectWallet={opts.connectWallet ?? (async () => signer)} chainOps={chainOps as never} now={() => 1800000000000} initial={initial} transferOps={opts.transferOps as never}>
+        <SessionProvider makeClient={() => client as never} connectWallet={opts.connectWallet ?? (async () => signer)} listWallets={opts.listWallets as never} chainOps={chainOps as never} now={() => 1800000000000} initial={initial} transferOps={opts.transferOps as never}>
           <AppLayout />
         </SessionProvider>
       ),
@@ -95,6 +95,16 @@ describe("top bar", () => {
     await user.click(screen.getByRole("button", { name: "Connect wallet" }));
     expect(await within(screen.getByRole("banner")).findByText(/0xAbC0…0001/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Connect wallet" })).not.toBeInTheDocument();
+  });
+
+  it("lets the user pick when several wallets are installed", async () => {
+    const user = userEvent.setup();
+    const connectWallet = vi.fn(async () => signer);
+    mount("/app", { connected: false, connectWallet: connectWallet as never, listWallets: async () => [{ id: "me.qiewallet", name: "QIE Wallet" }, { id: "keplr", name: "Keplr" }] });
+    await user.click(screen.getByRole("button", { name: "Connect wallet" }));
+    await user.click(await screen.findByRole("button", { name: "Keplr" }));
+    expect(connectWallet).toHaveBeenCalledWith("keplr");
+    expect(await within(screen.getByRole("banner")).findByText(/0xAbC0…0001/)).toBeInTheDocument();
   });
 
   it("shows a wallet error", async () => {

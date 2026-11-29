@@ -10,7 +10,7 @@ import {
   type ScopedDealView,
 } from "../api/client";
 import { approveTransfer, fundDeal, grantMandate, signClaim, type ChainConfig } from "../chain/vault";
-import { createQieBrowserProvider, discoverQieProvider } from "../wallet/qieWallet";
+import { createQieBrowserProvider, discoverWallets, switchToQieNetwork, type WalletOption } from "../wallet/qieWallet";
 import { NETWORKS, type NetworkKey } from "./networks";
 import { getRuntimeConfig } from "../runtimeConfig";
 import { createConfidentialDeal, mintTestQusdc, splitNote, withdrawNote } from "../transfers/chain";
@@ -53,7 +53,8 @@ export interface SessionInitial {
 interface SessionProviderProps {
   children: ReactNode;
   makeClient?: (config: { baseUrl: string; apiKey: string; signer: Signer }) => ClientLike;
-  connectWallet?: () => Promise<Signer>;
+  connectWallet?: (walletId?: string) => Promise<Signer>;
+  listWallets?: () => Promise<WalletOption[]>;
   chainOps?: ChainOps;
   transferOps?: TransferOps;
   now?: () => number;
@@ -71,7 +72,8 @@ export interface Session {
   setChain(c: ChainConfig): void;
   signer: Signer | null;
   address: string;
-  connect(): Promise<void>;
+  connect(walletId?: string): Promise<void>;
+  listWallets(): Promise<WalletOption[]>;
   connected: boolean;
   client(): ClientLike;
   chainOps: ChainOps;
@@ -91,12 +93,14 @@ export interface Session {
   removeNote(note: Note): void;
 }
 
-async function defaultConnectWallet(): Promise<Signer> {
-  const provider = await discoverQieProvider();
-  if (!provider) throw new Error("QIE Wallet not found. Install it or open this page in a browser that has it.");
-  await provider.request({ method: "eth_requestAccounts" });
-  return createQieBrowserProvider(provider).getSigner();
+async function defaultConnectWallet(walletId?: string): Promise<Signer> {
+  const wallets = await discoverWallets();
+  const chosen = (walletId && wallets.find((w) => w.id === walletId)) || wallets[0];
+  if (!chosen) throw new Error("No wallet found. Install a wallet that supports EVM networks, such as QIE Wallet, Keplr or Bitget, then reload.");
+  await chosen.provider.request({ method: "eth_requestAccounts" });
+  return createQieBrowserProvider(chosen.provider).getSigner();
 }
+
 
 const defaultMakeClient: NonNullable<SessionProviderProps["makeClient"]> = (config) => new ChartaClient(config);
 const defaultTransferOps: TransferOps = { createConfidentialDeal, splitNote, withdrawNote, mintTestQusdc };
@@ -112,6 +116,7 @@ export function SessionProvider({
   children,
   makeClient = defaultMakeClient,
   connectWallet = defaultConnectWallet,
+  listWallets = connectWallet === defaultConnectWallet ? discoverWallets : async () => [],
   chainOps = defaultChainOps,
   transferOps = defaultTransferOps,
   now = Date.now,
@@ -157,7 +162,16 @@ export function SessionProvider({
   const switchWalletNetwork = useCallback(async () => {
     const provider = signer?.provider as { send?: (m: string, p: unknown[]) => Promise<unknown> } | null | undefined;
     if (!provider?.send) throw new Error("This wallet cannot switch networks from here. Switch in the wallet.");
-    await provider.send("wallet_switchEthereumChain", [{ chainId: "0x" + chain.chainId.toString(16) }]);
+    const adapter = {
+      request: ({ method, params }: { method: string; params?: unknown[] }) => provider.send!(method, params ?? []),
+      on() {},
+      removeListener() {},
+    };
+    if (chain.chainId === 1990 || chain.chainId === 1983) {
+      await switchToQieNetwork(adapter, chain.chainId === 1990 ? "mainnet" : "testnet");
+    } else {
+      await provider.send("wallet_switchEthereumChain", [{ chainId: "0x" + chain.chainId.toString(16) }]);
+    }
     await readWalletChain();
   }, [signer, chain.chainId, readWalletChain]);
 
@@ -166,8 +180,8 @@ export function SessionProvider({
     setNoteKey(await deriveNoteKey(signer));
   }, [signer]);
 
-  const connect = useCallback(async () => {
-    const s = await connectWallet();
+  const connect = useCallback(async (walletId?: string) => {
+    const s = await connectWallet(walletId);
     setAddress(await s.getAddress());
     setSigner(s);
   }, [connectWallet]);
@@ -214,6 +228,7 @@ export function SessionProvider({
       views,
       walletChainId,
       switchWalletNetwork,
+      listWallets,
       transferOps,
       noteKey,
       createNoteKey,
@@ -222,7 +237,7 @@ export function SessionProvider({
       removeNote: (old) => setNotes((cur) => cur.filter((x) => x.salt !== old.salt)),
       replaceNote: (old, next) => setNotes((cur) => cur.map((x) => (x.salt === old.salt ? next : x))),
     }),
-    [baseUrl, apiKey, network, chain, signer, address, connect, client, chainOps, now, loadDeal, known, remember, views, walletChainId, switchWalletNetwork, transferOps, noteKey, createNoteKey, notes]
+    [baseUrl, apiKey, network, chain, signer, address, connect, client, chainOps, now, loadDeal, known, remember, views, walletChainId, switchWalletNetwork, listWallets, transferOps, noteKey, createNoteKey, notes]
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

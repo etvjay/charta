@@ -30,35 +30,46 @@ export const QIE_NETWORKS = {
   },
 } as const;
 
-/// @notice Prefer EIP-6963 discovery (rdns: "me.qiewallet"), then window.qie.
-///         Never rely on window.ethereum or isMetaMask alone.
-export async function discoverQieProvider(): Promise<Eip1193Provider | null> {
-  if (typeof window === "undefined") return null;
+export interface WalletOption {
+  id: string;
+  name: string;
+  provider: Eip1193Provider;
+}
 
-  const discovered = await new Promise<Eip1193Provider | null>((resolve) => {
-    let settled = false;
-    const handler = (event: Event) => {
-      const detail = (event as CustomEvent<Eip6963AnnounceDetail>).detail;
-      if (detail?.info?.rdns === "me.qiewallet" && !settled) {
-        settled = true;
-        window.removeEventListener("eip6963:announceProvider", handler);
-        resolve(detail.provider);
-      }
-    };
-    window.addEventListener("eip6963:announceProvider", handler);
-    window.dispatchEvent(new Event("eip6963:requestProvider"));
-    setTimeout(() => {
-      if (!settled) {
-        settled = true;
-        window.removeEventListener("eip6963:announceProvider", handler);
-        resolve(null);
-      }
-    }, 150);
-  });
+const QIE_RDNS = "me.qiewallet";
 
-  if (discovered) return discovered;
-  const win = window as unknown as { qie?: Eip1193Provider };
-  return win.qie ?? null;
+/// @notice Lists every EIP-1193 wallet in the page: EIP-6963 announcements first,
+///         then the legacy globals some wallets still use. QIE Wallet sorts first.
+export async function discoverWallets(waitMs = 300): Promise<WalletOption[]> {
+  if (typeof window === "undefined") return [];
+  const found = new Map<Eip1193Provider, WalletOption>();
+  const add = (id: string, name: string, provider: unknown) => {
+    const p = provider as Eip1193Provider | undefined;
+    if (p && typeof p.request === "function" && !found.has(p)) found.set(p, { id, name, provider: p });
+  };
+
+  const onAnnounce = (event: Event) => {
+    const detail = (event as CustomEvent<Eip6963AnnounceDetail>).detail;
+    if (detail?.info) add(detail.info.rdns || detail.info.name, detail.info.name, detail.provider);
+  };
+  window.addEventListener("eip6963:announceProvider", onAnnounce);
+  window.dispatchEvent(new Event("eip6963:requestProvider"));
+  await new Promise((r) => setTimeout(r, waitMs));
+  window.removeEventListener("eip6963:announceProvider", onAnnounce);
+
+  const g = window as unknown as {
+    qie?: Eip1193Provider;
+    keplr?: { ethereum?: Eip1193Provider };
+    bitkeep?: { ethereum?: Eip1193Provider };
+    ethereum?: Eip1193Provider & { providers?: Eip1193Provider[] };
+  };
+  add(QIE_RDNS, "QIE Wallet", g.qie);
+  add("keplr", "Keplr", g.keplr?.ethereum);
+  add("bitget", "Bitget Wallet", g.bitkeep?.ethereum);
+  for (const p of g.ethereum?.providers ?? []) add("injected", "Browser wallet", p);
+  add("injected", "Browser wallet", g.ethereum);
+
+  return [...found.values()].sort((a, b) => Number(b.id === QIE_RDNS) - Number(a.id === QIE_RDNS));
 }
 
 export async function switchToQieNetwork(
@@ -73,11 +84,6 @@ export async function switchToQieNetwork(
     });
   } catch (err) {
     const code = (err as { code?: number }).code;
-    if (code === 4902 && target === "testnet") {
-      throw new Error(
-        "QIE Testnet (1983) is hidden in QIE Wallet. Open QIE Wallet Settings -> Enable Testnet toggle, then retry."
-      );
-    }
     if (code === 4902) {
       await provider.request({
         method: "wallet_addEthereumChain",

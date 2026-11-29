@@ -1,4 +1,5 @@
 import { useState } from "react";
+import type { WalletOption } from "../wallet/qieWallet";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { Logo } from "../components/Logo";
 import { shortHex } from "./format";
@@ -9,13 +10,29 @@ export function AppLayout() {
   const session = useSession();
   const { pathname } = useLocation();
   const [notice, setNotice] = useState("");
+  const [choices, setChoices] = useState<WalletOption[]>([]);
   const onSettings = pathname === "/app/settings";
   const wrongChain = session.signer && session.walletChainId !== null && session.walletChainId !== session.chain.chainId;
 
   async function onConnect() {
     setNotice("");
     try {
-      await session.connect();
+      const wallets = await session.listWallets();
+      if (wallets.length > 1) {
+        setChoices(wallets);
+        return;
+      }
+      await session.connect(wallets[0]?.id);
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "Could not connect the wallet");
+    }
+  }
+
+  async function onPick(id: string) {
+    setNotice("");
+    try {
+      await session.connect(id);
+      setChoices([]);
     } catch (err) {
       setNotice(err instanceof Error ? err.message : "Could not connect the wallet");
     }
@@ -76,6 +93,16 @@ export function AppLayout() {
 
       <main className="app-main">
         {session.network === "mainnet" && <p className="app-side-note">Mainnet moves real QUSDC.</p>}
+        {choices.length > 0 && !session.signer && (
+          <div role="group" aria-label="Choose wallet" className="app-warn">
+            <p>Choose a wallet.</p>
+            {choices.map((c) => (
+              <button key={c.id + c.name} type="button" className="btn btn-outline" onClick={() => onPick(c.id)}>
+                {c.name}
+              </button>
+            ))}
+          </div>
+        )}
         {notice && (
           <p role="alert" className="app-error">
             {notice}
