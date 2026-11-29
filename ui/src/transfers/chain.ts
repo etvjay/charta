@@ -1,6 +1,6 @@
 import { Contract, isAddress, type Signer } from "ethers";
 import type { ChainConfig } from "../chain/vault";
-import { preflight } from "../chain/preflight";
+import { preflight, sendWithGasFallback } from "../chain/preflight";
 import { computeDealId, encryptNote, noteCommitment, noteNullifier, notesHash, randomDealSalt, randomFieldElement, type Note } from "./notes";
 import { proveClaim, proveJoinSplit, type ClaimInput, type JoinSplitInput } from "./prove";
 
@@ -28,7 +28,7 @@ interface Tx {
   wait(): Promise<unknown>;
 }
 interface TokenLike {
-  approve(spender: string, amount: bigint): Promise<Tx>;
+  approve(spender: string, amount: bigint, overrides?: { gasLimit: bigint }): Promise<Tx>;
   allowance(owner: string, spender: string): Promise<bigint>;
 }
 interface VaultLike {
@@ -85,7 +85,7 @@ export async function createConfidentialDeal({
 
   if ((await token.allowance(owner, config.vault)) < amount) {
     onStep?.("approve");
-    const tx = await token.approve(config.vault, amount);
+    const tx = await sendWithGasFallback((o) => (o ? token.approve(config.vault, amount, o) : token.approve(config.vault, amount)));
     await tx.wait();
     txHashes.push(tx.hash);
   }

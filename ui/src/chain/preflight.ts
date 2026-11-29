@@ -81,3 +81,17 @@ async function blockHeights(provider: WalletProvider, chainId: number, fetchFn: 
   }
   return ` For support: your wallet's node is at block ${mine ?? "unknown"}, the official QIE RPC is at block ${ourHeight ?? "unknown"}.`;
 }
+
+/**
+ * Some wallets read contracts fine but fail the gas estimate with no revert data. The estimate is the only thing that failed,
+ * so the transaction is retried once with a fixed limit. A real revert carries data and is not retried.
+ */
+export async function sendWithGasFallback<T>(send: (overrides?: { gasLimit: bigint }) => Promise<T>, gasLimit = 120000n): Promise<T> {
+  try {
+    return await send();
+  } catch (err) {
+    const e = err as { code?: string; data?: unknown };
+    if (e?.code === "CALL_EXCEPTION" && (e.data === null || e.data === undefined || e.data === "0x")) return send({ gasLimit });
+    throw err;
+  }
+}

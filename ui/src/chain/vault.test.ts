@@ -57,6 +57,25 @@ describe("fundDeal", () => {
   });
 });
 
+describe("approve when the wallet cannot estimate gas", () => {
+  const noData = Object.assign(new Error("missing revert data"), { code: "CALL_EXCEPTION", data: null });
+
+  it("retries with a fixed gas limit when the estimate fails with no revert data", async () => {
+    const f = fakeContracts();
+    f.token.approve.mockRejectedValueOnce(noData);
+    const out = await fundDeal({ signer: fakeSigner, config: cfg, deal, contractFactory: f.contractFactory as never });
+    expect(f.token.approve).toHaveBeenNthCalledWith(2, cfg.vault, 43500000n, { gasLimit: 120000n });
+    expect(out.fundTxHash).toBe("0xfund");
+  });
+
+  it("does not retry a real revert", async () => {
+    const f = fakeContracts();
+    f.token.approve.mockRejectedValue(Object.assign(new Error("reverted"), { code: "CALL_EXCEPTION", data: "0x08c379a0" }));
+    await expect(fundDeal({ signer: fakeSigner, config: cfg, deal, contractFactory: f.contractFactory as never })).rejects.toThrow(/reverted/);
+    expect(f.token.approve).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("approveTransfer", () => {
   it("calls the vault and returns the tx hash", async () => {
     const f = fakeContracts();

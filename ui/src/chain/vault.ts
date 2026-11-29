@@ -1,6 +1,6 @@
 import { Contract, ZeroHash, isAddress, isHexString, type Signer } from "ethers";
 import type { CreateDealResponse } from "../api/client";
-import { preflight } from "./preflight";
+import { preflight, sendWithGasFallback } from "./preflight";
 
 export interface ChainConfig {
   chainId: number;
@@ -27,7 +27,7 @@ interface TxLike {
   wait(): Promise<unknown>;
 }
 interface TokenLike {
-  approve(spender: string, amount: bigint): Promise<TxLike>;
+  approve(spender: string, amount: bigint, overrides?: { gasLimit: bigint }): Promise<TxLike>;
   allowance(owner: string, spender: string): Promise<bigint>;
 }
 interface VaultLike {
@@ -71,7 +71,7 @@ export async function fundDeal({
   let approveTxHash: string | undefined;
   const allowance = await token.allowance(await signer.getAddress(), config.vault);
   if (allowance < total) {
-    const approveTx = await token.approve(config.vault, total);
+    const approveTx = await sendWithGasFallback((o) => (o ? token.approve(config.vault, total, o) : token.approve(config.vault, total)));
     await approveTx.wait();
     approveTxHash = approveTx.hash;
   }
