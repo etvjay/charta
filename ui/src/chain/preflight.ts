@@ -39,7 +39,7 @@ export async function preflight(signer: Signer, config: ChainConfig, contracts: 
       } catch {
         const net = QIE_RPC[config.chainId];
         throw new Error(
-          `Your wallet could not read ${net?.name ?? "this network"} (its node returned an RPC error). The RPC saved in the wallet for chain ${config.chainId} is probably down or wrong. In the wallet, set the RPC to ${net?.rpc ?? "the official QIE RPC"}, or remove the network and use Add network. If the wallet will not let you change it, use QIE Wallet.`
+          `Your wallet could not read ${net?.name ?? "this network"} (its node returned an RPC error). The RPC saved in the wallet for chain ${config.chainId} is probably down or wrong. Add network does not overwrite a network the wallet already has. Open the wallet's network settings, edit chain ${config.chainId} and set the RPC to ${net?.rpc ?? "the official QIE RPC"}, or delete that network first and then use Add network. If the wallet will not let you, use QIE Wallet.`
         );
       }
       if (code === "0x") {
