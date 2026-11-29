@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { Wallet } from "ethers";
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
-import { createConfidentialDeal, splitNote, withdrawNote } from "./chain";
+import { createConfidentialDeal, mintTestQusdc, splitNote, withdrawNote } from "./chain";
 import { decryptNote, noteCommitment } from "./notes";
 import type { ClaimInput, JoinSplitInput } from "./prove";
 
@@ -158,5 +158,23 @@ describe("withdrawNote", () => {
     fake.calls.length = 0;
     await expect(withdrawNote({ signer, config, note: created.note, prover: async () => { throw new Error("no proof"); }, contractFactory: fake.factory })).rejects.toThrow(/no proof/);
     expect(fake.calls.map((c) => c.name)).not.toContain("claim");
+  });
+});
+
+describe("mintTestQusdc", () => {
+  it("mints test tokens to the signer on testnet", async () => {
+    const signer = Wallet.createRandom();
+    const calls: unknown[][] = [];
+    const factory = ((_a: string, _abi: unknown, _s: unknown) => ({ mint: async (...a: unknown[]) => { calls.push(a); return { hash: "0xmint", wait: async () => ({}) }; } })) as never;
+    const out = await mintTestQusdc({ signer, config, amountBaseUnits: "100000000", contractFactory: factory });
+    expect(calls).toEqual([[signer.address, 100000000n]]);
+    expect(out.txHash).toBe("0xmint");
+  });
+
+  it("refuses on mainnet and sends nothing", async () => {
+    const calls: unknown[][] = [];
+    const factory = (() => ({ mint: async (...a: unknown[]) => { calls.push(a); } })) as never;
+    await expect(mintTestQusdc({ signer: Wallet.createRandom(), config: { ...config, chainId: 1990 }, amountBaseUnits: "1", contractFactory: factory })).rejects.toThrow(/testnet/i);
+    expect(calls).toHaveLength(0);
   });
 });

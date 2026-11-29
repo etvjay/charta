@@ -11,7 +11,8 @@ import {
 import { approveTransfer, fundDeal, grantMandate, signClaim, type ChainConfig } from "../chain/vault";
 import { createQieBrowserProvider, discoverQieProvider } from "../wallet/qieWallet";
 import { NETWORKS, type NetworkKey } from "./networks";
-import { createConfidentialDeal, splitNote, withdrawNote } from "../transfers/chain";
+import { getRuntimeConfig } from "../runtimeConfig";
+import { createConfidentialDeal, mintTestQusdc, splitNote, withdrawNote } from "../transfers/chain";
 import { deriveNoteKey, type NoteKey } from "../transfers/noteKey";
 import type { Note } from "../transfers/notes";
 
@@ -34,6 +35,7 @@ export interface TransferOps {
   createConfidentialDeal: typeof createConfidentialDeal;
   splitNote: typeof splitNote;
   withdrawNote: typeof withdrawNote;
+  mintTestQusdc: typeof mintTestQusdc;
 }
 
 export interface SessionInitial {
@@ -92,11 +94,11 @@ async function defaultConnectWallet(): Promise<Signer> {
 }
 
 const defaultMakeClient: NonNullable<SessionProviderProps["makeClient"]> = (config) => new ChartaClient(config);
-const defaultTransferOps: TransferOps = { createConfidentialDeal, splitNote, withdrawNote };
+const defaultTransferOps: TransferOps = { createConfidentialDeal, splitNote, withdrawNote, mintTestQusdc };
 const defaultChainOps: ChainOps = { fundDeal, approveTransfer, grantMandate, signClaim };
 
 /** Set VITE_API_URL at build time to point the app at a hosted API. */
-const DEFAULT_API_URL = (import.meta.env.VITE_API_URL as string | undefined) || "http://localhost:8080";
+const defaultApiUrl = () => getRuntimeConfig().apiUrl || (import.meta.env.VITE_API_URL as string | undefined) || "http://localhost:8080";
 
 const SessionContext = createContext<Session | null>(null);
 
@@ -110,7 +112,7 @@ export function SessionProvider({
   now = Date.now,
   initial,
 }: SessionProviderProps) {
-  const [baseUrl, setBaseUrl] = useState(initial?.baseUrl ?? DEFAULT_API_URL);
+  const [baseUrl, setBaseUrl] = useState(initial?.baseUrl ?? defaultApiUrl());
   const [apiKey, setApiKey] = useState(initial?.apiKey ?? "");
   const [network, setNetwork] = useState<NetworkKey>("testnet");
   const [chain, setChain] = useState<ChainConfig>(NETWORKS.testnet);

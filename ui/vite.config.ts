@@ -35,6 +35,8 @@ function zkArtifacts(): Plugin {
       });
     },
     closeBundle() {
+      // Static hosts with a per-file size cap serve the proving files from elsewhere, see zkBaseUrl in the runtime config.
+      if (process.env.SKIP_ZK_COPY) return;
       const out = resolve(__dirname, "dist/zk");
       for (const [name, file] of Object.entries(ZK_FILES)) {
         if (!existsSync(file)) continue;

@@ -136,6 +136,13 @@ export function TransfersPage() {
       setTxs([out.approveTxHash, out.txHash]);
     });
 
+  const getTestQusdc = () =>
+    run(async () => {
+      setTxs([]);
+      const out = await s.transferOps.mintTestQusdc({ signer: s.signer!, config: s.chain, amountBaseUnits: "100000000" });
+      setTxs([out.txHash]);
+    });
+
   const read = () =>
     run(async () => {
       if (!s.noteKey) throw new Error("Create your note key first.");
@@ -173,6 +180,14 @@ export function TransfersPage() {
       )}
 
       <h2>2. Create a confidential deal</h2>
+      {s.chain.chainId === 1983 && (
+        <div className="app-row">
+          <button type="button" className="btn btn-outline" disabled={busy || !s.signer} onClick={getTestQusdc}>
+            Get 100 test QUSDC
+          </button>
+          <span className="app-note">Free mock tokens for testing. You also need a little testnet QIE for gas.</span>
+        </div>
+      )}
       <div className="app-form">
         <label>
           Amount (QUSDC)

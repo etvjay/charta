@@ -300,6 +300,7 @@ describe("transfers page", () => {
     createConfidentialDeal: vi.fn(async () => ({ note: NOTE, dealId: NOTE.dealId, txHashes: ["0xfundtx2"] })),
     splitNote: vi.fn(async () => ({ sent: { ...NOTE, amountBaseUnits: "10000000", salt: "333" }, change: { ...NOTE, amountBaseUnits: "32000000", salt: "444" }, txHash: "0xsplittx", approveTxHash: "0xapprtx" })),
     withdrawNote: vi.fn(async () => ({ txHash: "0xwithdrawtx", approveTxHash: "0xwapprtx" })),
+    mintTestQusdc: vi.fn(async () => ({ txHash: "0xminttx" })),
   });
   const signerWithSig = { getAddress: async () => ADDR, signMessage: async () => "0x" + "ab".repeat(65) };
 
@@ -319,6 +320,15 @@ describe("transfers page", () => {
     const list = await screen.findByRole("list", { name: "Your notes" });
     expect(within(list).getByText("42 QUSDC")).toBeInTheDocument();
     expect(await screen.findByText("0xfundtx2")).toBeInTheDocument();
+  });
+
+  it("mints test QUSDC on testnet and shows the transaction", async () => {
+    const user = userEvent.setup();
+    const o = ops();
+    mount("/app/transfers", { transferOps: o });
+    await user.click(screen.getByRole("button", { name: "Get 100 test QUSDC" }));
+    expect(o.mintTestQusdc).toHaveBeenCalledWith(expect.objectContaining({ amountBaseUnits: "100000000" }));
+    expect(await screen.findByText("0xminttx")).toBeInTheDocument();
   });
 
   it("rejects a zero amount without sending", async () => {

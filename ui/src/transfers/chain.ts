@@ -218,3 +218,17 @@ export async function withdrawNote({
   await tx.wait();
   return { txHash: tx.hash, approveTxHash: approve.hash };
 }
+
+/** Mints mock QUSDC to the signer. The mock token only exists on QIE Testnet, and anyone can mint it. */
+export async function mintTestQusdc({
+  signer,
+  config,
+  amountBaseUnits,
+  contractFactory = defaultFactory,
+}: Common & { amountBaseUnits: string }): Promise<{ txHash: string }> {
+  if (config.chainId !== 1983) throw new Error("Test QUSDC is only available on QIE Testnet.");
+  const token = contractFactory(config.token, ["function mint(address to, uint256 amount)"], signer) as { mint(...a: unknown[]): Promise<Tx> };
+  const tx = await token.mint(await signer.getAddress(), BigInt(amountBaseUnits));
+  await tx.wait();
+  return { txHash: tx.hash };
+}

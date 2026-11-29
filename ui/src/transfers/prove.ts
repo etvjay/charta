@@ -1,4 +1,5 @@
 import { AbiCoder, toBeHex } from "ethers";
+import { getRuntimeConfig } from "../runtimeConfig";
 
 export interface JoinSplitInput {
   dealId: string;
@@ -37,8 +38,14 @@ export interface ClaimInput {
   stealthSecret: string;
 }
 
-export const ZK_FILES = { wasm: "/zk/joinsplit.wasm", zkey: "/zk/joinsplit_plonk.zkey" } as const;
-export const CLAIM_FILES = { wasm: "/zk/deal_claim.wasm", zkey: "/zk/deal_claim_plonk.zkey" } as const;
+/** Proving file locations. They come from the hosted config when it sets zkBaseUrl, and from /zk on this origin otherwise. */
+export function zkFileUrls() {
+  const base = getRuntimeConfig().zkBaseUrl ?? "/zk";
+  return {
+    joinsplit: { wasm: `${base}/joinsplit.wasm`, zkey: `${base}/joinsplit_plonk.zkey` },
+    claim: { wasm: `${base}/deal_claim.wasm`, zkey: `${base}/deal_claim_plonk.zkey` },
+  };
+}
 
 /** Packs a snarkjs PLONK proof as abi.encode(uint256[24]), the layout the vault's verifier adapter reads. */
 export function encodePlonkProof(proof: PlonkProofJson): string {
@@ -53,7 +60,7 @@ export function encodePlonkProof(proof: PlonkProofJson): string {
 
 export async function zkFilesAvailable(fetchFn: typeof fetch = (...a) => fetch(...a)): Promise<boolean> {
   try {
-    const res = await fetchFn(ZK_FILES.zkey, { method: "HEAD" });
+    const res = await fetchFn(zkFileUrls().joinsplit.zkey, { method: "HEAD" });
     const type = res.headers.get("content-type") ?? "";
     return res.ok && !type.includes("text/html");
   } catch {
@@ -70,7 +77,7 @@ async function prove(input: unknown, files: { wasm: string; zkey: string }): Pro
 }
 
 /** Proves a split in the page. Takes about half a minute and needs the 83 MB proving key from /zk. */
-export const proveJoinSplit = (input: JoinSplitInput) => prove(input, ZK_FILES);
+export const proveJoinSplit = (input: JoinSplitInput) => prove(input, zkFileUrls().joinsplit);
 
 /** Proves ownership of a note for a withdrawal. Needs the 38 MB claim proving key from /zk. */
-export const proveClaim = (input: ClaimInput) => prove(input, CLAIM_FILES);
+export const proveClaim = (input: ClaimInput) => prove(input, zkFileUrls().claim);
