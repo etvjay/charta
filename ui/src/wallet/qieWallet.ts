@@ -72,6 +72,23 @@ export async function discoverWallets(waitMs = 300): Promise<WalletOption[]> {
   return [...found.values()].sort((a, b) => Number(b.id === QIE_RDNS) - Number(a.id === QIE_RDNS));
 }
 
+/// @notice Asks the wallet to add the QIE network (chain id, RPC address, symbol, explorer) and switch to it.
+export async function addQieNetwork(provider: Eip1193Provider, target: "mainnet" | "testnet"): Promise<void> {
+  const net = QIE_NETWORKS[target];
+  await provider.request({
+    method: "wallet_addEthereumChain",
+    params: [
+      {
+        chainId: net.chainIdHex,
+        chainName: net.chainName,
+        rpcUrls: net.rpcUrls,
+        nativeCurrency: net.nativeCurrency,
+        blockExplorerUrls: net.blockExplorerUrls,
+      },
+    ],
+  });
+}
+
 export async function switchToQieNetwork(
   provider: Eip1193Provider,
   target: "mainnet" | "testnet"
@@ -85,18 +102,7 @@ export async function switchToQieNetwork(
   } catch (err) {
     const code = (err as { code?: number }).code;
     if (code === 4902) {
-      await provider.request({
-        method: "wallet_addEthereumChain",
-        params: [
-          {
-            chainId: net.chainIdHex,
-            chainName: net.chainName,
-            rpcUrls: net.rpcUrls,
-            nativeCurrency: net.nativeCurrency,
-            blockExplorerUrls: net.blockExplorerUrls,
-          },
-        ],
-      });
+      await addQieNetwork(provider, target);
       return;
     }
     throw err;

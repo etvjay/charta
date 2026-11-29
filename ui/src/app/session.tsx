@@ -10,7 +10,7 @@ import {
   type ScopedDealView,
 } from "../api/client";
 import { approveTransfer, fundDeal, grantMandate, signClaim, type ChainConfig } from "../chain/vault";
-import { createQieBrowserProvider, discoverWallets, switchToQieNetwork, type WalletOption } from "../wallet/qieWallet";
+import { createQieBrowserProvider, discoverWallets, switchToQieNetwork, addQieNetwork, type WalletOption } from "../wallet/qieWallet";
 import { NETWORKS, type NetworkKey } from "./networks";
 import { getRuntimeConfig } from "../runtimeConfig";
 import { createConfidentialDeal, mintTestQusdc, splitNote, withdrawNote } from "../transfers/chain";
@@ -84,6 +84,7 @@ export interface Session {
   views: Record<string, ScopedDealView>;
   walletChainId: number | null;
   switchWalletNetwork(): Promise<void>;
+  addNetwork(): Promise<void>;
   transferOps: TransferOps;
   noteKey: NoteKey | null;
   createNoteKey(): Promise<void>;
@@ -159,6 +160,20 @@ export function SessionProvider({
     void readWalletChain();
   }, [readWalletChain, chain.chainId]);
 
+  const addNetwork = useCallback(async () => {
+    if (chain.chainId !== 1990 && chain.chainId !== 1983) throw new Error("Only QIE Mainnet and QIE Testnet can be added from here.");
+    const target = chain.chainId === 1990 ? "mainnet" : "testnet";
+    const raw = signer?.provider as { send?: (m: string, p: unknown[]) => Promise<unknown> } | null | undefined;
+    if (raw?.send) {
+      await addQieNetwork({ request: ({ method, params }) => raw.send!(method, params ?? []), on() {}, removeListener() {} }, target);
+    } else {
+      const wallets = await listWallets();
+      if (!wallets[0]) throw new Error("No wallet found. Install a wallet that supports EVM networks, then reload.");
+      await addQieNetwork(wallets[0].provider, target);
+    }
+    await readWalletChain();
+  }, [signer, chain.chainId, listWallets, readWalletChain]);
+
   const switchWalletNetwork = useCallback(async () => {
     const provider = signer?.provider as { send?: (m: string, p: unknown[]) => Promise<unknown> } | null | undefined;
     if (!provider?.send) throw new Error("This wallet cannot switch networks from here. Switch in the wallet.");
@@ -228,6 +243,7 @@ export function SessionProvider({
       views,
       walletChainId,
       switchWalletNetwork,
+      addNetwork,
       listWallets,
       transferOps,
       noteKey,
@@ -237,7 +253,7 @@ export function SessionProvider({
       removeNote: (old) => setNotes((cur) => cur.filter((x) => x.salt !== old.salt)),
       replaceNote: (old, next) => setNotes((cur) => cur.map((x) => (x.salt === old.salt ? next : x))),
     }),
-    [baseUrl, apiKey, network, chain, signer, address, connect, client, chainOps, now, loadDeal, known, remember, views, walletChainId, switchWalletNetwork, listWallets, transferOps, noteKey, createNoteKey, notes]
+    [baseUrl, apiKey, network, chain, signer, address, connect, client, chainOps, now, loadDeal, known, remember, views, walletChainId, switchWalletNetwork, addNetwork, listWallets, transferOps, noteKey, createNoteKey, notes]
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

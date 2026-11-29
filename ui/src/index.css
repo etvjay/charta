@@ -955,12 +955,23 @@ legend { padding: 0 8px; font-size: 14px; color: var(--muted); }
 .app-top .app-nav { display: flex; gap: 4px; flex: 1; }
 .app-top-right { display: flex; align-items: center; gap: 12px; margin-left: auto; }
 .app-wallet-chip { display: inline-flex; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; font-size: 14px; font-variant-numeric: tabular-nums; }
+.app-copy { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; margin: -4px -6px -4px 0; border: 0; border-radius: 6px; background: transparent; color: inherit; cursor: pointer; }
+.app-copy:hover { background: var(--line); }
+.app-copy:focus-visible { outline: 2px solid var(--accent, #e8590c); outline-offset: 1px; }
+.app-add-net { padding: 8px 12px; font-size: 14px; }
 .app-top .app-seg { grid-template-columns: auto auto; }
 .app-top .app-seg button { padding: 8px 12px; }
 .app-frame .app-main { max-width: 960px; margin: 0 auto; padding: 32px 24px 64px; }
 .app-gate h1 { margin: 0 0 8px; }
 details > summary { cursor: pointer; color: var(--muted); padding: 8px 0; }
-@media (max-width: 800px) { .app-top { flex-wrap: wrap; gap: 12px 16px; padding: 12px 16px; } .app-top .app-nav { order: 3; flex-basis: 100%; } }
+@media (max-width: 800px) {
+  .app-top { flex-wrap: wrap; gap: 12px 16px; padding: 12px 16px; }
+  .app-top .app-nav { order: 3; flex-basis: 100%; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; }
+  .app-top .app-nav a { white-space: nowrap; }
+  .app-top-right { order: 2; flex: 1 0 100%; margin-left: 0; flex-wrap: wrap; gap: 8px; }
+  .app-top-right .btn, .app-top .app-seg button { white-space: nowrap; padding: 8px 12px; font-size: 14px; }
+  .app-top-right .app-wallet-chip { margin-left: auto; }
+}
 
 .app-gate { color: var(--ink); } .app-gate .app-note { color: var(--muted); }
 

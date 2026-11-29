@@ -107,6 +107,23 @@ describe("top bar", () => {
     expect(await within(screen.getByRole("banner")).findByText(/0xAbC0…0001/)).toBeInTheDocument();
   });
 
+  it("copies the wallet address from the header", async () => {
+    const user = userEvent.setup();
+    const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    mount("/app");
+    await user.click(screen.getByRole("button", { name: "Copy wallet address" }));
+    expect(writeText).toHaveBeenCalledWith(ADDR);
+    expect(await screen.findByRole("button", { name: "Address copied" })).toBeInTheDocument();
+  });
+
+  it("offers an Add network button that works before connecting", async () => {
+    const user = userEvent.setup();
+    const request = vi.fn(async () => null);
+    mount("/app", { connected: false, listWallets: async () => [{ id: "keplr", name: "Keplr", provider: { request } }] });
+    await user.click(screen.getByRole("button", { name: "Add network" }));
+    expect(request).toHaveBeenCalledWith(expect.objectContaining({ method: "wallet_addEthereumChain", params: [expect.objectContaining({ chainId: "0x7bf" })] }));
+  });
+
   it("shows a wallet error", async () => {
     const user = userEvent.setup();
     mount("/app", { connected: false, connectWallet: async () => { throw new Error("QIE Wallet not found"); } });

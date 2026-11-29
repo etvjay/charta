@@ -10,6 +10,7 @@ export function AppLayout() {
   const session = useSession();
   const { pathname } = useLocation();
   const [notice, setNotice] = useState("");
+  const [copied, setCopied] = useState(false);
   const [choices, setChoices] = useState<WalletOption[]>([]);
   const onSettings = pathname === "/app/settings";
   const wrongChain = session.signer && session.walletChainId !== null && session.walletChainId !== session.chain.chainId;
@@ -35,6 +36,25 @@ export function AppLayout() {
       setChoices([]);
     } catch (err) {
       setNotice(err instanceof Error ? err.message : "Could not connect the wallet");
+    }
+  }
+
+  async function onAdd() {
+    setNotice("");
+    try {
+      await session.addNetwork();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "Could not add the network");
+    }
+  }
+
+  async function onCopy() {
+    try {
+      await navigator.clipboard.writeText(session.address);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      setNotice("Could not copy. Select the address in your wallet instead.");
     }
   }
 
@@ -78,10 +98,20 @@ export function AppLayout() {
               </button>
             ))}
           </div>
+          <button type="button" className="btn btn-outline app-add-net" onClick={onAdd}>
+            Add network
+          </button>
           {session.signer ? (
             <span className="app-wallet-chip">
               <span className="app-dot" aria-hidden="true" />
-              {shortHex(session.address)}
+              <span title={session.address}>{shortHex(session.address)}</span>
+              <button type="button" className="app-copy" onClick={onCopy} aria-label={copied ? "Address copied" : "Copy wallet address"} title="Copy address">
+                {copied ? (
+                  <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12l5 5L20 7" /></svg>
+                ) : (
+                  <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V6a2 2 0 0 1 2-2h9" /></svg>
+                )}
+              </button>
             </span>
           ) : (
             <button type="button" className="btn btn-dark" onClick={onConnect}>
@@ -122,6 +152,7 @@ export function AppLayout() {
           <section className="app-gate">
             <h1>Connect your wallet</h1>
             <p className="app-note">Use the button at the top right. The wallet signs every request to the API, and it never leaves your browser.</p>
+            <p className="app-note">Charta never asks for your seed phrase or private key. If any page asks for them, close it. Check that the address bar shows this site's real address before you sign.</p>
           </section>
         )}
         {!gate && <Outlet />}
