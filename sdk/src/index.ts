@@ -2,6 +2,7 @@ export {
   ChartaClient,
   QieDealClient,
   QieApiError,
+  DEFAULT_CONFIG_URL,
   type QieClientConfig,
   type CreateDealInput,
   type DealLegInput,

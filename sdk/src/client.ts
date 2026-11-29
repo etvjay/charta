@@ -5,9 +5,16 @@ export type OrgRole = "ORG_ADMIN" | "OPERATOR" | "AUDITOR" | "ERP_SERVICE";
 export type DealStatus = "DRAFT" | "FUNDED" | "PARTIALLY_SETTLED" | "SETTLED" | "CANCELLED";
 export type WebhookEventType = "deal.funded" | "leg.approved" | "leg.settled" | "deal.expired";
 
+/** Where the hosted API publishes its current address. A client with no baseUrl reads it once. */
+export const DEFAULT_CONFIG_URL = "https://pub-77ab7146484c426fb5bfa8c6cea99558.r2.dev/config.json";
+
 export interface QieClientConfig {
-  baseUrl: string;
-  apiKey: string;
+  /** API address. Leave out to use the hosted API found through configUrl. */
+  baseUrl?: string;
+  /** Optional. A wallet signature alone is enough on APIs that allow wallet-only access. */
+  apiKey?: string;
+  /** Where to look up the hosted API address. Defaults to DEFAULT_CONFIG_URL. */
+  configUrl?: string;
   signer: Signer;
   fetchFn?: typeof fetch;
 }
@@ -82,12 +89,34 @@ export class QieApiError extends Error {
 }
 
 export class QieDealClient {
-  private readonly baseUrl: string;
+  private baseUrlPromise?: Promise<string>;
   private readonly fetchFn: typeof fetch;
 
   constructor(private readonly config: QieClientConfig) {
-    this.baseUrl = config.baseUrl.replace(/\/+$/, "");
-    this.fetchFn = config.fetchFn ?? fetch;
+    this.fetchFn = config.fetchFn ?? ((...a) => fetch(...a));
+  }
+
+  private resolveBaseUrl(): Promise<string> {
+    this.baseUrlPromise ??= (async () => {
+      if (this.config.baseUrl) return this.config.baseUrl.replace(/\/+$/, "");
+      const url = this.config.configUrl ?? DEFAULT_CONFIG_URL;
+      const fail = () => new Error(`Could not find the Charta API. Pass baseUrl, or check that ${url} is reachable.`);
+      let apiUrl: unknown;
+      try {
+        const res = await this.fetchFn(url, { headers: { accept: "application/json" } });
+        if (!res.ok) throw fail();
+        apiUrl = ((await res.json()) as { apiUrl?: unknown }).apiUrl;
+      } catch {
+        throw fail();
+      }
+      if (typeof apiUrl !== "string" || !/^https?:\/\//i.test(apiUrl)) throw fail();
+      return apiUrl.replace(/\/+$/, "");
+    })();
+    // A failed lookup should be retried on the next call.
+    this.baseUrlPromise.catch(() => {
+      this.baseUrlPromise = undefined;
+    });
+    return this.baseUrlPromise;
   }
 
   private async signedHeaders(method: string, pathWithQuery: string, bodyText: string): Promise<Record<string, string>> {
@@ -100,7 +129,7 @@ export class QieDealClient {
     const signature = await this.config.signer.signMessage(message);
 
     return {
-      "x-api-key": this.config.apiKey,
+      ...(this.config.apiKey ? { "x-api-key": this.config.apiKey } : {}),
       "x-wallet-address": walletAddress,
       "x-wallet-signature": signature,
       "x-auth-timestamp": timestamp,
@@ -124,7 +153,7 @@ export class QieDealClient {
       ...extraHeaders,
     };
 
-    const res = await this.fetchFn(`${this.baseUrl}${pathWithQuery}`, {
+    const res = await this.fetchFn(`${await this.resolveBaseUrl()}${pathWithQuery}`, {
       method,
       headers,
       body: bodyText,
@@ -361,7 +390,7 @@ export class QieDealClient {
   }
 
   async getOpenApiSpec() {
-    const res = await this.fetchFn(`${this.baseUrl}/openapi.json`);
+    const res = await this.fetchFn(`${await this.resolveBaseUrl()}/openapi.json`);
     if (!res.ok) throw new QieApiError(res.status, "Failed to fetch /openapi.json");
     return res.json() as Promise<Record<string, unknown>>;
   }

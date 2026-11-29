@@ -4,12 +4,13 @@ import { Wallet } from "ethers";
 import { ChartaClient } from "charta-sdk";
 import { ChartaMcpServer, type JsonRpcRequest } from "./server.js";
 
-const baseUrl = process.env.CHARTA_API_URL ?? "http://127.0.0.1:4000";
-const apiKey = process.env.CHARTA_API_KEY ?? "";
+// Both are optional. With no URL the SDK finds the hosted API, and with no key a wallet signature is enough.
+const baseUrl = process.env.CHARTA_API_URL || undefined;
+const apiKey = process.env.CHARTA_API_KEY || undefined;
 const privateKey = process.env.CHARTA_SIGNER_PRIVATE_KEY;
 
-if (!apiKey || !privateKey) {
-  console.error("CHARTA_API_KEY and CHARTA_SIGNER_PRIVATE_KEY env vars are required");
+if (!privateKey) {
+  console.error("CHARTA_SIGNER_PRIVATE_KEY env var is required");
   process.exit(1);
 }
 

@@ -10,11 +10,11 @@ npm install charta-sdk ethers
 import { ChartaClient } from "charta-sdk";
 import { Wallet } from "ethers";
 
-const client = new ChartaClient({
-  baseUrl: "https://your-charta-api.example",
-  apiKey: "", // empty when the API runs with wallet-only access
-  signer: new Wallet(process.env.PRIVATE_KEY!),
-});
+// No URL and no API key needed: the client finds the hosted Charta API and signs with your wallet.
+const client = new ChartaClient({ signer: new Wallet(process.env.PRIVATE_KEY!) });
+
+// To use your own API instead:
+// new ChartaClient({ baseUrl: "https://your-api.example", apiKey: "optional", signer })
 
 const { deals } = await client.listDeals();
 const view = await client.getScopedView(String(deals[0].dealId));

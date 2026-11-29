@@ -10,9 +10,9 @@ Environment:
 
 | Variable | Meaning |
 | --- | --- |
-| `CHARTA_API_URL` | Charta API base URL (default `http://127.0.0.1:4000`) |
-| `CHARTA_API_KEY` | API key, empty when the API allows wallet-only access |
-| `CHARTA_SIGNER_PRIVATE_KEY` | Private key the agent signs requests with. Keep it out of shared configs. |
+| `CHARTA_SIGNER_PRIVATE_KEY` | Required. Private key the agent signs requests with. Keep it out of shared configs. |
+| `CHARTA_API_URL` | Optional. Your own Charta API. Left out, the server finds the hosted API. |
+| `CHARTA_API_KEY` | Optional. Not needed when the API allows wallet-only access. |
 
 Tools: `charta_create_deal`, `charta_list_deals`, `charta_get_deal`, `charta_get_scoped_view`, `charta_get_receipt`, `charta_compliance_report`, `charta_ingest_pain001`, `charta_establish_business`, `charta_resolve_qie_id`, `charta_qiedex_quote`.
 
