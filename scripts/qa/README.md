@@ -1,6 +1,6 @@
 # Charta QA harness
 
-Stub-wallet scripts for the hosted UI at https://charta.pages.dev. `qa-network.mjs` drives the real `/app` page in headless Chromium, and a stub wallet signs with a local QA key. It runs on QIE Testnet (1983) and QIE Mainnet (1990). The other scripts are mainnet only.
+Stub-wallet scripts for the hosted UI at https://charta.pages.dev. `qa-network.mjs` drives the real `/app` page in headless Chromium, and a stub wallet signs with a local QA key. It runs on QIE Testnet (1983) and QIE Mainnet (1990). The other scripts are mainnet only, except `publish-note-key-gas.mjs`, which is testnet only.
 
 Mainnet scripts move real QUSDC and QIE. Run them only with explicit approval.
 
@@ -25,6 +25,7 @@ Mainnet scripts move real QUSDC and QIE. Run them only with explicit approval.
 | `floor-test-mainnet-qa.mjs` | Sends one 0-value self-transfer with a 60,000 gas limit to measure billing. | 1 transaction |
 | `refund-sweep-mainnet-qa.mjs` | Waits for the deal to expire, refunds it, then sweeps QUSDC and QIE to the deployer. `DRY=1` only reads. | Up to 3 transactions, none with `DRY=1` |
 | `check-refund-mainnet.mjs` | Read-only check of the refund and sweeps. | No |
+| `publish-note-key-gas.mjs` | Publishes the QA key's note key to the testnet registry twice and prints the gas each publish used. Testnet only. | 2 transactions (testnet) |
 
 ## Environment
 

@@ -201,8 +201,8 @@ describe("gasArgs", () => {
 });
 
 describe("FALLBACK_GAS", () => {
-  // Gas used by each write in the stub-wallet QA run on QIE Testnet (2026-11-30). Each fallback must cover at least twice.
-  const MEASURED = { approve: 46119n, createDeal: 239183n, grantMandate: 122367n, approveTransfer: 135996n, zkTransfer: 504093n, zkClaim: 429653n, mint: 34050n };
+  // Gas used by each write in the stub-wallet QA run on QIE Testnet (2026-11-30), and by the note key publish (publish-note-key-gas.mjs). Each fallback must cover at least twice.
+  const MEASURED = { approve: 46119n, createDeal: 239183n, grantMandate: 122367n, approveTransfer: 135996n, zkTransfer: 504093n, zkClaim: 429653n, mint: 34050n, publishNoteKey: 120673n };
   it.each(Object.keys(MEASURED) as (keyof typeof MEASURED)[])("%s covers at least twice the measured gas", (key) => {
     expect(FALLBACK_GAS[key]).toBeGreaterThanOrEqual(2n * MEASURED[key]);
   });

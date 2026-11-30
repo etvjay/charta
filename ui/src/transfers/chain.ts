@@ -48,7 +48,7 @@ interface Common {
   contractFactory?: ContractFactory;
 }
 
-export type Step = "approve" | "create" | "mandate" | "encrypt" | "approve-transfer" | "prove" | "send";
+export type Step = "approve" | "create" | "mandate" | "encrypt" | "approve-transfer" | "prove" | "send" | "publish";
 
 export interface CreateConfidentialDealResult {
   note: Note;

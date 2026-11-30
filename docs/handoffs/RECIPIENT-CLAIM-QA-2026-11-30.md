@@ -37,3 +37,16 @@ Checked 2026-11-30 from the app's origin (`https://charta.pages.dev`). Each endp
 | `https://rpc1mainnet.qie.digital` to `rpc5mainnet` | 204, origin allowed | `0x7c6` (1990) |
 
 Testnet `rpc6` did not answer, so `ui/src/chain/readRpc.ts` leaves it out. A live read through `withReadRetry` on the same day returned testnet block 10066966 and mainnet block 12284223, with the chain ids above.
+
+## Publish the note key (Task 11)
+
+`scripts/qa/publish-note-key-gas.mjs` ran on QIE Testnet from the testnet QA wallet, `0x71311E125049C169151AA65cf22fe291463B3b81`. That wallet had no published key before the run, so the first publish is a true first publish. The script publishes twice and prints the gas each publish used.
+
+| Publish | Transaction | Gas used | Gas limit | Fee (QIE) |
+| --- | --- | --- | --- | --- |
+| First | 0x0e113a87bf48759265d1e52c527a4a2c4d241c6da5d4442030911f10111c89f9 | 120,673 | 120,673 | 0.000000000000844711 |
+| Republish | 0x7beb73765538b539804c1741a256bb307b6943e67c7bc183987951088b61cb07 | 41,776 | 44,576 | 0.000000000000292432 |
+
+The read-back matched the derived key. The testnet gas price was 7 wei. The larger publish used 120,673 gas, so `FALLBACK_GAS.publishNoteKey` is 250,000, which is at least twice that value.
+
+Mainnet: not published yet, because the registry is not deployed there.

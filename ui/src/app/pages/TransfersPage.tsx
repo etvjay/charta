@@ -22,6 +22,7 @@ const STEP_TEXT: Record<Step, string> = {
   "approve-transfer": "Approve this transfer in your wallet",
   prove: "Making the proof in this page. This takes about half a minute.",
   send: "Send the transfer in your wallet",
+  publish: "Publish your note key in your wallet",
 };
 
 /** A recipient card, once it has been read. */
@@ -119,6 +120,7 @@ export function TransfersPage() {
   const [scanning, setScanning] = useState(false);
   const [claimError, setClaimError] = useState("");
   const [recipientView, setRecipientView] = useState<{ dealId: string; legIndex: number; rows: LiveRecipient[] } | null>(null);
+  const [published, setPublished] = useState<string | null>(null);
   const busy = step !== null;
 
   useEffect(() => {
@@ -298,6 +300,22 @@ export function TransfersPage() {
       setRecipientView({ dealId, legIndex, rows });
     });
 
+  /** Publishes this wallet's note key, so a sender can find the wallet from the key alone. */
+  const publish = () =>
+    run(async () => {
+      const wallet = s.address;
+      const signer = s.signer;
+      const noteKey = s.noteKey;
+      if (!wallet || !signer) throw new Error("Connect your wallet first.");
+      if (!noteKey) throw new Error("Create your note key first.");
+      setTxs([]);
+      setStep("publish");
+      await assertStableSigning(signer);
+      const out = await s.transferOps.publishNoteKey({ signer, config: s.chain, noteKey, wallet });
+      setTxs([out.txHash]);
+      setPublished(`${s.chain.chainId}|${wallet}|${noteKey.publicKey}`);
+    });
+
   const withdraw = (note: Note) =>
     run(async () => {
       setTxs([]);
@@ -330,6 +348,14 @@ export function TransfersPage() {
       setReadOut(JSON.stringify(p, null, 2));
     });
 
+  /** The chain, wallet and note key this page last published. A changed wallet or key shows no status. */
+  const publishKey = s.address && s.noteKey ? `${s.chain.chainId}|${s.address}|${s.noteKey.publicKey}` : "";
+  const publishNote = !s.chain.noteKeyRegistry
+    ? "Publishing is not available on this network yet. Senders use your card."
+    : published === publishKey
+      ? "Published. Senders can now find this wallet with your note key."
+      : "After this, senders can find this wallet from your note key alone.";
+
   return (
     <section>
       <h1>Confidential transfers</h1>
@@ -360,6 +386,14 @@ export function TransfersPage() {
         </p>
       ) : (
         <p className="app-empty">Connect your wallet to make your card.</p>
+      )}
+      {s.address && s.noteKey && (
+        <div className="app-row">
+          <button type="button" className="btn btn-outline" disabled={busy || !s.signer || !s.chain.noteKeyRegistry} onClick={publish}>
+            Publish note key
+          </button>
+          <span className="app-note">{publishNote}</span>
+        </div>
       )}
 
       <h2>Notes for you</h2>

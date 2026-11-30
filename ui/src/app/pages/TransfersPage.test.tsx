@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -7,6 +8,8 @@ import { TransfersPage } from "./TransfersPage";
 import { formatCard } from "../../transfers/card";
 import { SEND_REASONS, recordSend, resetSendRecords } from "../../transfers/recipients";
 import { noteCommitment, type Note } from "../../transfers/notes";
+import { NETWORKS } from "../networks";
+import type { ChainConfig } from "../../chain/vault";
 import { DEAL_ID, NOTE_PK, NOTE_PUB, NOW, OTHER_WALLET, WALLET, fakeClaimReader, grantLog, noteLog, payloadFor, type FakeVault } from "../../test/claimFixtures";
 
 vi.mock("../../transfers/prove", () => ({ zkFilesAvailable: async () => true }));
@@ -36,11 +39,19 @@ function makeOps(over: Record<string, unknown> = {}) {
     mintTestQusdc: vi.fn(),
     grantRecipientMandate: vi.fn(async () => ({ txHash: "0xgranttx" })),
     revokeRecipientMandate: vi.fn(async () => ({ txHash: "0xrevoketx" })),
+    publishNoteKey: vi.fn(async () => ({ txHash: "0xpubtx" })),
     ...over,
   };
 }
 
-function renderPage(vault: FakeVault, transferOps = makeOps(), notes?: Note[]) {
+/** Sets the session's chain once the page is mounted, for tests that need another network. */
+function OnChain({ chain }: { chain: ChainConfig }) {
+  const s = useSession();
+  useEffect(() => s.setChain(chain), [chain]);
+  return null;
+}
+
+function renderPage(vault: FakeVault, transferOps = makeOps(), notes?: Note[], chain?: ChainConfig) {
   const fake = fakeClaimReader(vault);
   render(
     <SessionProvider
@@ -49,6 +60,7 @@ function renderPage(vault: FakeVault, transferOps = makeOps(), notes?: Note[]) {
       transferOps={transferOps as never}
       now={() => NOW * 1000}
     >
+      {chain && <OnChain chain={chain} />}
       <TransfersPage />
     </SessionProvider>
   );
@@ -139,6 +151,24 @@ describe("TransfersPage: notes for you", () => {
     });
     expect(screen.queryByRole("button", { name: "Claim" })).toBeNull();
     expect(screen.getByText("No notes for you yet.")).toBeInTheDocument();
+  });
+});
+
+describe("TransfersPage: publishing the note key", () => {
+  it("publishes this wallet's note key and says so", async () => {
+    const ops = renderPage(vaultWith({}));
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Publish note key" }));
+    await waitFor(() =>
+      expect(ops.publishNoteKey).toHaveBeenCalledWith(expect.objectContaining({ wallet: WALLET, noteKey, config: expect.objectContaining({ chainId: 1983 }) }))
+    );
+    expect(await screen.findByText("Published. Senders can now find this wallet with your note key.")).toBeInTheDocument();
+  });
+
+  it("disables publishing, with the reason, on a network with no registry", async () => {
+    renderPage(vaultWith({}), makeOps(), undefined, NETWORKS.mainnet);
+    const button = await screen.findByRole("button", { name: "Publish note key" });
+    await waitFor(() => expect(button).toBeDisabled());
+    expect(screen.getByText("Publishing is not available on this network yet. Senders use your card.")).toBeInTheDocument();
   });
 });
 
