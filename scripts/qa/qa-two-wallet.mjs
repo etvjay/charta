@@ -1,6 +1,9 @@
-// Two-wallet QA for recipient claims on QIE Testnet (1983), through the real UI in headless Chromium.
+// Two-wallet QA for recipient claims on QIE Testnet (1983) or QIE Mainnet (1990), through the real UI in headless Chromium.
+// NETWORK=mainnet sends no funds: the creator must already hold the deal amount in QUSDC, and both wallets need QIE.
+// PREFLIGHT=1 runs the read-only checks and stops before any page opens or any send.
 // The creator funds a deal, pastes only the recipient's note key, and sends. The recipient publishes its key and claims
 // the note. The creator reloads twice: before the split (first note back) and after it (change note back).
+// Every check reads this run's deal ID and mined transactions, so notes left by earlier runs cannot pass.
 // A stub wallet signs with the two QA keys. Env: QA_KEY_FILE (creator), RECIPIENT_KEY_FILE (recipient), CHROME_PATH,
 // UI_URL (the build under test), DEAL_QUSDC, SPLIT_QUSDC, DAYS, MODE (estimate-fail by default; baseline lets the wallet
 // estimate gas), OUT_FILE. Key files are read here and never printed. The output holds addresses, hashes, and gas only.
@@ -13,7 +16,14 @@ const need = (name) => {
   return process.env[name];
 };
 
-const NET = { chainId: 1983, rpc: "https://rpc4testnet.qie.digital", vault: "0x8514bCb1c32D9C62877079eA18Ef864a9aAB0b0b" };
+const NETS = {
+  testnet: { label: "Testnet", chainId: 1983, rpc: "https://rpc4testnet.qie.digital", vault: "0x8514bCb1c32D9C62877079eA18Ef864a9aAB0b0b" },
+  mainnet: { label: "Mainnet", chainId: 1990, rpc: "https://rpc1mainnet.qie.digital/", vault: "0x183A05b900ff91f2286151c6ED9a0b3F6bD7535f" },
+};
+const NETWORK = process.env.NETWORK || "testnet";
+const NET = NETS[NETWORK];
+if (!NET) throw new Error("NETWORK must be testnet or mainnet");
+const PREFLIGHT = process.env.PREFLIGHT === "1";
 const UI = process.env.UI_URL || "http://127.0.0.1:4190";
 const MODE = process.env.MODE || "estimate-fail";
 const DEAL = process.env.DEAL_QUSDC || "0.01";
@@ -42,13 +52,13 @@ if (SPLIT_U <= 0n || SPLIT_U >= DEAL_U) throw new Error("split must be above zer
 const show = (u) => formatUnits(u, 6).replace(/\.?0+$/, "");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// The testnet token and registry come from the UI config, so the harness uses the same contracts as the page.
+// The token and registry come from the UI config for this network, so the harness uses the same contracts as the page.
 const netsSrc = readFileSync(new URL("../../ui/src/app/networks.ts", import.meta.url), "utf8");
-const testnetBlock = netsSrc.split(/\btestnet: \{/)[1]?.split("}")[0] ?? "";
-const TOKEN = /token:\s*"(0x[0-9a-fA-F]{40})"/.exec(testnetBlock)?.[1];
-const REGISTRY = /noteKeyRegistry:\s*"(0x[0-9a-fA-F]{40})"/.exec(testnetBlock)?.[1];
-const UI_VAULT = /vault:\s*"(0x[0-9a-fA-F]{40})"/.exec(testnetBlock)?.[1];
-if (!TOKEN || !REGISTRY || UI_VAULT?.toLowerCase() !== NET.vault.toLowerCase()) throw new Error("UI testnet config does not match this harness");
+const netBlock = netsSrc.split(new RegExp(`\\b${NETWORK}: \\{`))[1]?.split("}")[0] ?? "";
+const TOKEN = /token:\s*"(0x[0-9a-fA-F]{40})"/.exec(netBlock)?.[1];
+const REGISTRY = /noteKeyRegistry:\s*"(0x[0-9a-fA-F]{40})"/.exec(netBlock)?.[1];
+const UI_VAULT = /vault:\s*"(0x[0-9a-fA-F]{40})"/.exec(netBlock)?.[1];
+if (!TOKEN || !REGISTRY || UI_VAULT?.toLowerCase() !== NET.vault.toLowerCase()) throw new Error(`UI ${NETWORK} config does not match this harness`);
 
 const provider = new JsonRpcProvider(NET.rpc, NET.chainId, { staticNetwork: true });
 const readKey = (file) => readFileSync(file, "utf8").trim();
@@ -168,11 +178,12 @@ async function openTransfers(page) {
     await clickButton(page, "Connect wallet");
     await page.waitForSelector(".app-wallet-chip", { timeout: 60000 });
   }
-  await page.evaluate(() => {
-    const b = [...document.querySelectorAll('[aria-label="Choose network"] button')].find((x) => x.textContent.trim() === "Testnet");
-    if (!b) throw new Error("no Testnet button");
+  await page.evaluate((label) => {
+    const b = [...document.querySelectorAll('[aria-label="Choose network"] button')].find((x) => x.textContent.trim() === label);
+    if (!b) throw new Error(`no ${label} button`);
     b.click();
-  });
+  }, NET.label);
+  if (NETWORK === "mainnet") await page.waitForFunction(() => document.body.innerText.includes("Mainnet moves real QUSDC."), { timeout: 60000, polling: 500 });
   await page.evaluate(() => {
     const a = [...document.querySelectorAll("a")].find((x) => x.textContent.trim() === "Transfers");
     if (!a) throw new Error("no Transfers link");
@@ -202,15 +213,49 @@ async function clickButton(page, text, within = "body") {
   );
 }
 
-/** Clicks Claim on the Notes for you row that shows this amount, so an older claimable note is not claimed by mistake. */
-async function clickClaimFor(page, amountText) {
-  const hasClaim = (t) =>
-    Boolean([...document.querySelectorAll('ul[aria-label="Notes for you"] li')].find((li) => li.innerText.includes(t) && [...li.querySelectorAll("button")].some((b) => b.textContent.trim() === "Claim" && !b.disabled)));
-  await page.waitForFunction(hasClaim, { timeout: 300000, polling: 1000 }, amountText);
-  await page.evaluate((t) => {
-    const li = [...document.querySelectorAll('ul[aria-label="Notes for you"] li')].find((x) => x.innerText.includes(t));
+/** The row of one note on a list, found by its deal ID. Each note row shows its deal ID in a title attribute. */
+const noteRow = (list, dealId) => `${list} li:has([title="${dealId}"])`;
+
+/** Clicks Claim on this deal's row in Notes for you. Amounts repeat across runs, so the deal ID picks the row. */
+async function clickClaimFor(page, dealId) {
+  const scope = noteRow('ul[aria-label="Notes for you"]', dealId);
+  const hasClaim = (s) => [...document.querySelectorAll(s)].some((li) => [...li.querySelectorAll("button")].some((b) => b.textContent.trim() === "Claim" && !b.disabled));
+  await page.waitForFunction(hasClaim, { timeout: 300000, polling: 1000 }, scope);
+  await page.evaluate((s) => {
+    const li = [...document.querySelectorAll(s)].find((x) => [...x.querySelectorAll("button")].some((b) => b.textContent.trim() === "Claim" && !b.disabled));
     [...li.querySelectorAll("button")].find((b) => b.textContent.trim() === "Claim" && !b.disabled).click();
-  }, amountText);
+  }, scope);
+}
+
+/** Waits until the wallet has sent `count` transactions with this name and each one is mined. Returns those rows. */
+async function minedRows(page, sent, name, count, timeout) {
+  let rows = [];
+  await until(
+    `${count} ${name} mined`,
+    async () => {
+      rows = sent.filter((r) => r.name === name).slice(0, count);
+      if (rows.length < count) return false;
+      const receipts = await Promise.all(rows.map((r) => provider.getTransactionReceipt(r.hash)));
+      return receipts.every((rc) => rc !== null);
+    },
+    timeout,
+    page
+  );
+  return rows;
+}
+
+/** Waits until this deal's row in Your notes shows the amount, or an alert appears. Returns whether it shows, and the alert. */
+async function noteShows(page, dealId, amountText, timeout) {
+  const scope = noteRow('ul[aria-label="Your notes"]', dealId);
+  await page.waitForFunction(
+    (s, t) => [...document.querySelectorAll(s)].some((li) => li.innerText.includes(`${t} QUSDC in deal`)) || document.querySelector('[role="alert"]') !== null,
+    { timeout, polling: 500 },
+    scope,
+    amountText
+  );
+  const alert = await alertText(page);
+  const ok = await page.evaluate((s, t) => [...document.querySelectorAll(s)].some((li) => li.innerText.includes(`${t} QUSDC in deal`)), scope, amountText);
+  return { ok: ok && !alert, alert };
 }
 
 /** Types a value into the input of the label that starts with labelStart. An empty value clears the field. */
@@ -245,21 +290,6 @@ async function outcome(page, text, timeout) {
   return { ok, alert };
 }
 
-/** Like outcome(), but samples the busy steps every 15 seconds, so a stall shows the step the page reached. */
-async function sampledOutcome(page, text, timeout) {
-  const samples = [];
-  const started = Date.now();
-  let body = "";
-  for (;;) {
-    body = await bodyText(page);
-    const alert = await alertText(page);
-    samples.push({ at: Math.round((Date.now() - started) / 1000), busy: BUSY_TEXT.filter((t) => body.includes(t)), alert: alert || null });
-    if (body.includes(text) || alert || Date.now() - started >= timeout) break;
-    await sleep(15000);
-  }
-  const alert = await alertText(page);
-  return { ok: body.includes(text) && !alert, alert, samples, tail: body.replace(/\s+/g, " ").slice(-400) };
-}
 
 const BUSY_TEXT = ["in your wallet", "Making the proof", "Encrypting the new notes", "Checking the chain for notes", "Looking up the wallet", "Checking the published note key"];
 async function waitIdle(page) {
@@ -299,17 +329,24 @@ let revoke = null;
 const browser = await puppeteer.launch({ executablePath: CHROME_PATH, args: ["--no-sandbox", "--disable-dev-shm-usage"], headless: true, protocolTimeout: 900000 });
 try {
   const liveChain = Number(BigInt(await provider.send("eth_chainId", [])));
-  must("RPC reports chain 1983", liveChain === NET.chainId, liveChain);
+  must(`RPC reports chain ${NET.chainId}`, liveChain === NET.chainId, liveChain);
   must("vault settlement token matches the UI config", (await vault.settlementToken()).toLowerCase() === TOKEN.toLowerCase());
   must("note key registry has contract code", (await provider.getCode(REGISTRY)).length > 2);
   const creatorQie = await provider.getBalance(creatorW.address);
   must("creator wallet has test QIE for gas", creatorQie >= parseEther("0.002"), formatUnits(creatorQie, 18));
-  balances.creatorQusdcStart = (await token.balanceOf(creatorW.address)).toString();
-  if ((await provider.getBalance(recipientW.address)) < parseEther("0.001")) {
+  const creatorQusdcNow = await token.balanceOf(creatorW.address);
+  balances.creatorQusdcStart = creatorQusdcNow.toString();
+  if (NETWORK === "mainnet") {
+    // Mainnet has no faucet, and this harness sends no funds. The QA wallets are funded before the run.
+    must("creator holds the deal amount in QUSDC before the run", creatorQusdcNow >= DEAL_U, show(creatorQusdcNow));
+    const recipientQieNow = await provider.getBalance(recipientW.address);
+    must("recipient wallet has QIE for gas before the run", recipientQieNow >= parseEther("0.002"), formatUnits(recipientQieNow, 18));
+  } else if ((await provider.getBalance(recipientW.address)) < parseEther("0.001")) {
     const fund = await creatorW.sendTransaction({ to: recipientW.address, value: parseEther("0.002") });
     must("recipient wallet funded with 0.002 test QIE for gas", (await fund.wait()).status === 1);
   }
   balances.recipientQusdcStart = (await token.balanceOf(recipientW.address)).toString();
+  if (PREFLIGHT) throw new Error("PREFLIGHT stop: read-only checks passed, nothing sent");
 
   // 1. The recipient creates its note key and publishes it. The registry then maps the key to this wallet.
   const RP = await openPage(browser, recipientW, recipientSent, "recipient");
@@ -337,69 +374,82 @@ try {
   await fill(C, "Amount (QUSDC)", DEAL, ".app-form");
   await fill(C, "Expires in (days)", DAYS, ".app-form");
   await clickButton(C, "Fund the deal");
-  const funded = await outcome(C, `${show(DEAL_U)} QUSDC in deal`, 900000);
-  must("creator funds the deal and sees the first note", funded.ok, funded.alert);
+  await minedRows(C, creatorSent, "createAndFundDeal", 1, 900000);
   const dealId = creatorSent.find((r) => r.name === "createAndFundDeal")?.dealId ?? "";
   must("funding transaction names the deal", /^0x[0-9a-fA-F]{64}$/.test(dealId), dealId);
+  const funded = await noteShows(C, dealId, show(DEAL_U), 300000);
+  must("creator funds the deal and sees the first note", funded.ok, funded.alert);
   await openTransfers(C);
   await clickButton(C, "Create note key");
-  const recovered = await outcome(C, `${show(DEAL_U)} QUSDC in deal`, 300000);
+  const recovered = await noteShows(C, dealId, show(DEAL_U), 300000);
   must("creator recovers the first note after a reload, before any split", recovered.ok, recovered.alert);
 
-  // 3. The creator pastes only the recipient's note key, sees the wallet, and sends part of the note.
+  // 3. The creator pastes only the recipient's note key, sees the wallet, and sends part of the note. Every step is scoped
+  // to this deal's row, and the split counts only once its transaction is mined.
   const CARD = 'ul[aria-label="Your notes"]';
-  await fill(C, "Recipient note key", recipientKey, CARD);
+  const ROW = noteRow(CARD, dealId);
+  await fill(C, "Recipient note key", recipientKey, ROW);
   await C.waitForFunction(
-    (addr) => document.body.innerText.toLowerCase().includes(addr) || document.querySelector('[role="alert"]') !== null,
+    (s, addr) => [...document.querySelectorAll(s)].some((li) => li.innerText.toLowerCase().includes(addr)) || document.querySelector('[role="alert"]') !== null,
     { timeout: 120000, polling: 500 },
+    ROW,
     recipientW.address.toLowerCase()
   );
   const lookupAlert = await alertText(C);
-  const lookupBody = await bodyText(C);
-  must("sender sees the wallet published for the key, from the key alone", !lookupAlert && lookupBody.toLowerCase().includes(recipientW.address.toLowerCase()), lookupAlert);
-  must("registry mode asks for a note key, not a card", !lookupBody.includes("Recipient card"));
+  const rowText = await C.evaluate((s) => [...document.querySelectorAll(s)].map((li) => li.innerText).join("\n"), ROW);
+  must("sender sees the wallet published for the key, from the key alone", !lookupAlert && rowText.toLowerCase().includes(recipientW.address.toLowerCase()), lookupAlert);
+  must("registry mode asks for a note key, not a card", !rowText.includes("Recipient card"));
   await waitIdle(C);
-  await fill(C, "Amount to send (QUSDC)", SPLIT, CARD);
-  await clickButton(C, "Confirm and send", CARD);
-  const sentOut = await outcome(C, `${show(CHANGE_U)} QUSDC in deal`, 900000);
-  must("split sends the amount and leaves the change note", sentOut.ok, sentOut.alert);
+  await fill(C, "Amount to send (QUSDC)", SPLIT, ROW);
+  await clickButton(C, "Confirm and send", ROW);
+  const [splitRow] = await minedRows(C, creatorSent, "transferConfidentialNoteWithZKProof", 1, 900000);
+  must("split transaction is mined", (await provider.getTransactionReceipt(splitRow.hash))?.status === 1, splitRow.hash);
+  const sentOut = await noteShows(C, dealId, show(CHANGE_U), 300000);
+  must("split leaves the change note on this deal", sentOut.ok, sentOut.alert);
 
-  // 4. The recipient reloads, connects, and claims the note.
+  // 4. The recipient reloads, connects, and claims this deal's note. The claim must spend the note the split created.
   await openTransfers(RP);
   await clickButton(RP, "Create note key");
   await RP.waitForFunction(
-    () => {
-      const ul = document.querySelector('ul[aria-label="Notes for you"]');
-      return Boolean(ul && [...ul.querySelectorAll("button")].some((b) => b.textContent.trim() === "Claim"));
-    },
-    { timeout: 300000, polling: 1000 }
+    (s) => [...document.querySelectorAll(s)].some((li) => [...li.querySelectorAll("button")].some((b) => b.textContent.trim() === "Claim")),
+    { timeout: 300000, polling: 1000 },
+    noteRow('ul[aria-label="Notes for you"]', dealId)
   );
   const recipientBefore = await token.balanceOf(recipientW.address);
-  await clickClaimFor(RP, `${show(SPLIT_U)} QUSDC`);
+  await clickClaimFor(RP, dealId);
   await until("claim pays the recipient", async () => (await token.balanceOf(recipientW.address)) >= recipientBefore + SPLIT_U, 900000, RP);
   const recipientAfter = await token.balanceOf(recipientW.address);
   must("recipient receives the claimed amount", recipientAfter - recipientBefore === SPLIT_U, formatUnits(recipientAfter - recipientBefore, 6));
+  const [claimRow] = await minedRows(RP, recipientSent, "claimWithZKProof", 1, 120000);
+  const claimed = IFACE.decodeFunctionData("claimWithZKProof", (await provider.getTransaction(claimRow.hash)).data);
+  const split = IFACE.decodeFunctionData("transferConfidentialNoteWithZKProof", (await provider.getTransaction(splitRow.hash)).data);
+  must("claim is for this deal", claimed[0] === dealId, claimed[0]);
+  must("claim spends the recipient note that this split created", claimed[2] === split[4][0], claimed[2]);
+  must("claim amount is the split amount", claimed[5] === SPLIT_U, String(claimed[5]));
   await RP.close(); // frees the recipient page before the creator's second proof
 
   // 5. The creator reloads and the change note comes back from the chain.
   await openTransfers(C);
   await clickButton(C, "Create note key");
-  const change = await outcome(C, `${show(CHANGE_U)} QUSDC in deal`, 300000);
+  const change = await noteShows(C, dealId, show(CHANGE_U), 300000);
   must("creator recovers the change note after a reload", change.ok, change.alert);
 
-  // 5b. The reloaded change note can be sent again. It is in Your notes, so the send form is there.
+  // 5b. The reloaded change note can be sent again. Its row is this deal's row, so the send form belongs to that note.
   try {
-    await fill(C, "Recipient note key", recipientKey, CARD);
+    await fill(C, "Recipient note key", recipientKey, ROW);
     await C.waitForFunction(
-      (addr) => document.body.innerText.toLowerCase().includes(addr) || document.querySelector('[role="alert"]') !== null,
+      (s, addr) => [...document.querySelectorAll(s)].some((li) => li.innerText.toLowerCase().includes(addr)) || document.querySelector('[role="alert"]') !== null,
       { timeout: 120000, polling: 500 },
+      ROW,
       recipientW.address.toLowerCase()
     );
     await waitIdle(C);
-    await fill(C, "Amount to send (QUSDC)", RESEND, CARD);
-    await clickButton(C, "Confirm and send", CARD);
-    const resent = await sampledOutcome(C, `${show(CHANGE_U - RESEND_U)} QUSDC in deal`, 300000);
-    record("creator sends the reloaded change note again", resent.ok, resent.ok ? null : resent.alert || JSON.stringify({ samples: resent.samples, tail: resent.tail }));
+    await fill(C, "Amount to send (QUSDC)", RESEND, ROW);
+    await clickButton(C, "Confirm and send", ROW);
+    const [, resendRow] = await minedRows(C, creatorSent, "transferConfidentialNoteWithZKProof", 2, 600000);
+    const resendMined = (await provider.getTransactionReceipt(resendRow.hash))?.status === 1;
+    const resent = await noteShows(C, dealId, show(CHANGE_U - RESEND_U), 300000);
+    record("creator sends the reloaded change note again", resendMined && resent.ok, resendMined ? resent.alert : "resend transaction was not mined with status 1");
   } catch (e) {
     record("creator sends the reloaded change note again", false, withCause(e));
   }
@@ -407,16 +457,16 @@ try {
   // 6. Refusals: a key nobody published, and a card typed into the key field.
   try {
     const unknownKey = Wallet.createRandom().signingKey.compressedPublicKey;
-    await fill(C, "Recipient note key", unknownKey, CARD);
+    await fill(C, "Recipient note key", unknownKey, ROW);
     await C.waitForFunction(
       () => document.body.innerText.includes("No wallet is published for this key") || document.querySelector('[role="alert"]') !== null,
       { timeout: 120000, polling: 500 }
     );
     record("a key nobody published is refused", (await bodyText(C)).includes("No wallet is published for this key"), await alertText(C));
-    await fill(C, "Recipient note key", `charta-card-v1:${recipientW.address}:${recipientKey}`, CARD);
+    await fill(C, "Recipient note key", `charta-card-v1:${recipientW.address}:${recipientKey}`, ROW);
     await C.waitForFunction(() => document.querySelector('[role="alert"]') !== null, { timeout: 60000, polling: 500 });
     record("a card is refused in the key field", !(await bodyText(C)).includes("Confirm and send"), await alertText(C));
-    await fill(C, "Recipient note key", "", CARD);
+    await fill(C, "Recipient note key", "", ROW);
   } catch (e) {
     record("refusals ran on the creator page", false, withCause(e));
   }
@@ -439,6 +489,10 @@ try {
   await browser.close();
 }
 
+if (PREFLIGHT && fatal?.startsWith("PREFLIGHT stop")) {
+  console.log("PREFLIGHT passed. No pages were opened after the checks and nothing was sent.");
+  process.exit(0);
+}
 const rows = [];
 for (const [who, list] of [["creator", creatorSent], ["recipient", recipientSent]]) {
   for (const r of list) {
@@ -457,6 +511,7 @@ const report = {
   finished: new Date().toISOString(),
   mode: MODE,
   ui: UI,
+  network: NETWORK,
   chainId: NET.chainId,
   vault: NET.vault,
   registry: REGISTRY,
@@ -464,6 +519,7 @@ const report = {
   creator: creatorW.address,
   recipient: recipientW.address,
   deal: DEAL,
+  dealId: creatorSent.find((r) => r.name === "createAndFundDeal")?.dealId ?? null,
   split: SPLIT,
   change: show(CHANGE_U),
   days: DAYS,

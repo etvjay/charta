@@ -1,6 +1,6 @@
 # Charta QA harness
 
-Stub-wallet scripts for the hosted UI at https://charta.pages.dev. `qa-network.mjs` drives the real `/app` page in headless Chromium, and a stub wallet signs with a local QA key. It runs on QIE Testnet (1983) and QIE Mainnet (1990). The other scripts are mainnet only, except `publish-note-key-gas.mjs`, which is testnet only.
+Stub-wallet scripts for the hosted UI at https://charta.pages.dev. `qa-network.mjs` drives the real `/app` page in headless Chromium, and a stub wallet signs with a local QA key. It runs on QIE Testnet (1983) and QIE Mainnet (1990). `qa-two-wallet.mjs` also runs on both, chosen with `NETWORK`. The other scripts are mainnet only, except `publish-note-key-gas.mjs`, which is testnet only.
 
 Mainnet scripts move real QUSDC and QIE. Run them only with explicit approval.
 
@@ -26,7 +26,7 @@ Mainnet scripts move real QUSDC and QIE. Run them only with explicit approval.
 | `refund-sweep-mainnet-qa.mjs` | Waits for the deal to expire, refunds it, then sweeps QUSDC and QIE to the deployer. `DRY=1` only reads. | Up to 3 transactions, none with `DRY=1` |
 | `check-refund-mainnet.mjs` | Read-only check of the refund and sweeps. | No |
 | `publish-note-key-gas.mjs` | Publishes the QA key's note key to the testnet registry twice and prints the gas each publish used. Testnet only. | 2 transactions (testnet) |
-| `qa-two-wallet.mjs` | Two-wallet run of recipient claims in the UI. The recipient publishes its note key, the creator sends by key only, the recipient claims, and the creator reloads to recover its notes. It also measures the revoke gas. Testnet only. Serve a build with `UI_URL`; it need not be the hosted site. | Testnet transactions only, plus two proofs |
+| `qa-two-wallet.mjs` | Two-wallet run of recipient claims in the UI, on testnet or mainnet (`NETWORK`). The recipient publishes its note key, the creator sends by key only, the recipient claims, and the creator reloads to recover its notes. Every page check is scoped to this run's deal ID, and the claim is checked to spend the note this run's split created. `PREFLIGHT=1` runs the read-only checks and stops before any page opens. Serve a build with `UI_URL`; it need not be the hosted site. | Up to 12 transactions on the chosen network, none with `PREFLIGHT=1` |
 
 ## Environment
 
@@ -42,6 +42,8 @@ Mainnet scripts move real QUSDC and QIE. Run them only with explicit approval.
 | `RESULT_FILE` | `refund-sweep-mainnet-qa.mjs`, `check-refund-mainnet.mjs` | Refund and sweep result JSON |
 | `DRY` | `refund-sweep-mainnet-qa.mjs` | `1` reads state only and writes nothing |
 | `RECIPIENT_KEY_FILE`, `UI_URL`, `MODE`, `DAYS` | `qa-two-wallet.mjs` | Recipient key file (0600, outside the repo), the build under test (default `http://127.0.0.1:4190`), the stub gas mode (`estimate-fail` by default, or `baseline`), and the deal expiry in days |
+| `NETWORK` | `qa-two-wallet.mjs` | `testnet` (default) or `mainnet` |
+| `PREFLIGHT` | `qa-two-wallet.mjs` | `1` runs the read-only checks and stops before any page opens |
 
 ## Mainnet run used on 2026-11-30
 
