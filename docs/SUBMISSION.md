@@ -1,14 +1,14 @@
 # Charta submission notes
 
-Hackathon deadline: 23:59 CET, 30 Nov 2026.
+Hackathon deadline: 23:59 CET, 30 Nov 2026 (22:59 UTC).
 
 ## Links
 
 - App and docs: https://charta.pages.dev
 - Agent skill: https://charta.pages.dev/SKILL.md
-- Code: https://github.com/etvjay/charta (private until the owner decides to publish)
-- npm: `charta-sdk`, `charta-mcp-server`, `charta-api`
-- Mainnet record with transaction hashes: `docs/handoffs/MAINNET-1990-E2E-2026-11-29.md`
+- Code: https://github.com/etvjay/charta (private; the owner decided to keep it private)
+- npm, published: `charta-sdk` 0.1.3, `charta-mcp-server` 0.1.4, `charta-api` 0.1.4
+- Mainnet records with transaction hashes: `docs/handoffs/MAINNET-1990-E2E-2026-11-29.md` (2026-11-29 runs), `docs/handoffs/MAINNET-1990-E2E-2026-11-30.md` (hosted deal round), and `docs/handoffs/MAINNET-1990-QA-2026-11-30.md` (hosted UI QA)
 
 ## Three-minute demo
 
@@ -23,14 +23,19 @@ Hackathon deadline: 23:59 CET, 30 Nov 2026.
 - The hosted API operator can read the deal fields the API stores. It cannot move funds.
 - Claim payouts are public on chain. The shielded pool is post-deadline roadmap.
 - The real QIE Wallet was not tested; the e2e runs used a local signer.
-- The published MCP server targets testnet; mainnet needs `CHARTA_API_URL`.
+- The MCP server uses mainnet when `CHARTA_NETWORK=mainnet` is set (published in `charta-mcp-server` 0.1.4).
+- A 0.02 QUSDC payout from the 2026-11-29 mainnet run, at stealth address `0x5A76aF8748E0fc1F96c368DB346Bb742A8f013Ea`, cannot be claimed. Its supplier key is lost, so the funds stay there.
 
 ## Final checklist
 
-- [x] API 368, SDK 22, MCP 5, UI 141 tests pass
+- [x] Tests pass on 2026-11-30: API 376 (default SQLite run), SDK 22, MCP 5, UI 197
 - [x] Testnet and mainnet end-to-end runs pass on the hosted services
-- [ ] Push to origin and decide on publishing the repo (scrub local keystore paths first)
-- [ ] Test with the real QIE Wallet
-- [ ] Release SDK 0.1.2, MCP 0.1.3, API 0.1.2 (needs an npm token)
-- [ ] Record the demo video
-- [ ] Submit before the deadline
+- [x] Local paths scrubbed from tracked files (commits `180bb36` and `7043058`)
+- [x] Repo stays private (owner decision)
+- [x] npm packages published: `charta-sdk` 0.1.3, `charta-mcp-server` 0.1.4, `charta-api` 0.1.4
+- [ ] Revoke the npm token used for those releases (owner action; never reuse it)
+- [ ] Push the local commits to origin (each push needs owner approval)
+- [ ] Send the two QIE team messages (drafted; the owner sends them)
+- [ ] Test with the real QIE Wallet, then Keplr, Bitget, and OKX
+- [ ] Record the demo video (deferred)
+- [ ] Submit before 22:59 UTC, 30 Nov 2026

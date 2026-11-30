@@ -2,6 +2,8 @@
 
 Status: local commits only; nothing pushed. This record lists what remains open after the 2026-11-28 security hardening, trusted-setup, Postgres, and Testnet 1983 redeploy work. Read it with [`AGENT-HANDOFF.md`](AGENT-HANDOFF.md), [`TESTNET-1983-REDEPLOY-2026-11-28-2.md`](TESTNET-1983-REDEPLOY-2026-11-28-2.md), and [`docs/superpowers/plans/2026-11-28-security-hardening.md`](../superpowers/plans/2026-11-28-security-hardening.md).
 
+**Update, 2026-11-30.** Open decisions 1 and 5 to 8 are settled (section 5). Later mainnet runs are recorded in [`MAINNET-1990-E2E-2026-11-29.md`](MAINNET-1990-E2E-2026-11-29.md), [`MAINNET-1990-E2E-2026-11-30.md`](MAINNET-1990-E2E-2026-11-30.md), and [`MAINNET-1990-QA-2026-11-30.md`](MAINNET-1990-QA-2026-11-30.md). Statements about mainnet and the UI in the body describe the 2026-11-28 state.
+
 *Accepted* items are design limits that are disclosed, not fixed. *Deferred* items are planned work that is not in this release. The limits that users see are listed in [`README.md`](../../README.md) under "Known limits"; this record does not repeat them.
 
 ## 1. Trust and cryptography
@@ -46,14 +48,14 @@ Status: local commits only; nothing pushed. This record lists what remains open 
 - **Demo output.** `scripts/demo-e2e.mjs` runs `forge script --broadcast`, which writes to `contracts/broadcast/`. That folder is gitignored.
 
 ## 5. Open decisions
-1. **Live mainnet deal.** Needs QUSDC in a funded wallet. Ask before any mainnet transaction.
+1. **Live mainnet deal.** Done on 2026-11-29 (two runs) and 2026-11-30 (hosted deal round and UI QA). Ask before any further mainnet transaction.
 2. **Blockscout verification of the 1983 redeploy.** Approved on 2026-11-28. Blocked until the explorer indexes the creation blocks (`10029418`, `10029419`).
 3. **Owner-held secret for spends.** Needs new circuits. Deferred until after the deadline.
 4. **Poseidon commitments for API legs.** Would let the JoinSplit relay work for API-created deals. Not started.
-5. **JoinSplit relay for API-created deals.** Off (409). This is the current policy; confirm it.
-6. **QIEDEX network errors.** Currently return 503. Confirm.
-7. **Refused verify attempts.** They are not audited. Decide whether to log them. This is a small change that needs tests.
-8. **x402.** Decided on 2026-11-28: keep it off for launch. The shipped server does not enable it, so `/api/x402/deals` returns 503.
+5. **JoinSplit relay for API-created deals.** Off (409). Confirmed on 2026-11-30: keep it off.
+6. **QIEDEX network errors.** Upstream timeouts return 503. Confirmed on 2026-11-30.
+7. **Refused verify attempts.** They are not audited. Decided on 2026-11-30: keep them unlogged, with no code change.
+8. **x402.** Off for launch, as decided on 2026-11-28 and confirmed on 2026-11-30. The shipped server does not enable it, so `/api/x402/deals` returns 503.
 
 
 ## Wallet-only authentication (opt-in)
