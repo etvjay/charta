@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Navigate, NavLink, useParams } from "react-router-dom";
 import { Copyable } from "../Copyable";
 import { formatQusdc } from "../format";
 import { useSession } from "../session";
@@ -14,6 +15,7 @@ import { MAX_LIVE_RECIPIENTS, SEND_REASONS, checkSend, liveRecipientsWithRevoke,
 import type { IncomingNote } from "../../transfers/incoming";
 import type { Step } from "../../transfers/chain";
 import { ClaimList } from "./ClaimList";
+import { ProofCard } from "../ProofCard";
 
 const STEP_TEXT: Record<Step, string> = {
   approve: "Approve QUSDC in your wallet",
@@ -325,6 +327,8 @@ export function TransfersPage() {
 
   const makeKey = () => run(async () => s.createNoteKey());
 
+  /** After funding, the new note is on the Send tab. */
+  const [goSend, setGoSend] = useState(false);
   const create = () =>
     run(async () => {
       const units = toBaseUnits(amount);
@@ -344,6 +348,7 @@ export function TransfersPage() {
       });
       s.addNotes([out.note]);
       setTxs(out.txHashes);
+      setGoSend(true);
     });
 
   /**
@@ -483,22 +488,66 @@ export function TransfersPage() {
             ? NO_KEY_PUBLISHED
             : "After this, senders can find this wallet from your note key alone.";
 
+  const { tab = "all" } = useParams();
+  const show = (t: string) => tab === "all" || tab === t;
+  useEffect(() => {
+    if (tab === "send") setGoSend(false);
+  }, [tab]);
+
   return (
     <section>
       <h1>Confidential transfers</h1>
+      {tab !== "all" && tab !== "key" && (
+        <p className="app-note">
+          {tab === "inbox" && "Notes other wallets sent to you. Claim one to move it into your wallet as QUSDC."}
+          {tab === "fund" && "Fund a deal once in QUSDC. It becomes a note that only you can split and send."}
+          {tab === "send" && "Split a note and send part of it to another wallet. The amounts stay off the chain."}
+        </p>
+      )}
+      {(tab === "all" || tab === "key") && (
       <p className="app-note">
         Move value inside a deal without showing the amounts on chain. A transfer splits one note into two, and a proof made in this page
         shows the split is valid. The chain sees the notes and the proof, not the amounts. Only the wallet that created a deal can send from
         it in this version. A recipient claims notes sent to their wallet. The deal total is public when it is funded, and the person you
         send a note to also learns its spend secret.
       </p>
+      )}
       {zkReady === false && (
         <p role="status" className="app-warn">
           The proving files are not on this server, so transfers cannot be made here. Build with the circuit files present.
         </p>
       )}
 
-      <h2>{registry ? "1. Your note key" : "1. Your card"}</h2>
+      {goSend && tab !== "all" && tab !== "send" && <Navigate to="/app/transfers/send" replace />}
+      {tab !== "all" && (
+        <nav aria-label="Transfer steps" className="app-tabs">
+          <NavLink to="/app/transfers/key">1 Note key</NavLink>
+          <NavLink to="/app/transfers/inbox">Inbox{notesForYou && notesForYou.length > 0 ? <span className="app-count">{notesForYou.length}</span> : null}</NavLink>
+          <NavLink to="/app/transfers/fund">2 Fund</NavLink>
+          <NavLink to="/app/transfers/send">3 Send{s.notes.length > 0 ? <span className="app-count">{s.notes.length}</span> : null}</NavLink>
+        </nav>
+      )}
+      {step && <ProofCard step={step} label={STEP_TEXT[step]} />}
+      {error && (
+        <p role="alert" className="app-error">
+          {error}
+        </p>
+      )}
+      {txs.length > 0 && (
+        <div className="app-done">
+          {txs.map((t) => (
+            <p key={t} className="app-status">
+              Tx <Copyable value={t} label="transaction" kind="tx" />
+            </p>
+          ))}
+        </div>
+      )}
+
+      {show("key") && (<div className="app-panel">
+      <div className="panel-head">
+        <h2>{registry ? "1. Your note key" : "1. Your card"}</h2>
+        <span className={"pill " + (s.noteKey ? "pill-ok" : "pill-muted")}>{s.noteKey ? "Created" : "Not created"}</span>
+      </div>
       {!s.noteKey ? (
         <div className="app-row">
           <button type="button" className="btn btn-outline" disabled={busy || !s.signer} onClick={makeKey}>
@@ -555,7 +604,13 @@ export function TransfersPage() {
         </div>
       )}
 
-      <h2>Notes for you</h2>
+      </div>)}
+
+      {show("inbox") && (<div className="app-panel">
+      <div className="panel-head">
+        <h2>Notes for you</h2>
+        {notesForYou && <span className="pill">{notesForYou.length} waiting</span>}
+      </div>
       {!s.address ? (
         <p className="app-empty">Connect your wallet to see notes sent to you.</p>
       ) : !s.noteKey ? (
@@ -582,6 +637,26 @@ export function TransfersPage() {
         </>
       )}
 
+      <details className="app-legacy">
+        <summary>
+          <h2>Import a note sent before this change</h2>
+        </summary>
+        <div className="app-form">
+          <label>
+            Encrypted note
+            <input value={cipher} onChange={(e) => setCipher(e.target.value)} autoComplete="off" placeholder="0x…" />
+          </label>
+          <div className="app-row">
+            <button type="button" className="btn btn-outline" disabled={!cipher.trim()} onClick={read}>
+              Read note
+            </button>
+          </div>
+          {readOut && <pre data-testid="read-note">{readOut}</pre>}
+        </div>
+      </details>
+      </div>)}
+
+      {show("fund") && (<div className="app-panel">
       <h2>2. Create a confidential deal</h2>
       {s.chain.chainId === 1983 && (
         <div className="app-row">
@@ -607,7 +682,13 @@ export function TransfersPage() {
         </div>
       </div>
 
-      <h2>3. Your notes</h2>
+      </div>)}
+
+      {show("send") && (<div className="app-panel">
+      <div className="panel-head">
+        <h2>3. Your notes</h2>
+        <span className="pill">{s.notes.length} held</span>
+      </div>
       {legacyDeals.length > 0 && (
         <p role="status" className="app-warn">
           Deals made before this change cannot be recovered after a reload. Their balance returns through the refund after the deal expires.
@@ -653,39 +734,7 @@ export function TransfersPage() {
         </section>
       )}
 
-      {step && <p className="app-status">{STEP_TEXT[step]}</p>}
-      {error && (
-        <p role="alert" className="app-error">
-          {error}
-        </p>
-      )}
-      {txs.length > 0 && (
-        <div className="app-done">
-          {txs.map((t) => (
-            <p key={t} className="app-status">
-              Tx <Copyable value={t} label="transaction" kind="tx" />
-            </p>
-          ))}
-        </div>
-      )}
-
-      <details className="app-legacy">
-        <summary>
-          <h2>Import a note sent before this change</h2>
-        </summary>
-        <div className="app-form">
-          <label>
-            Encrypted note
-            <input value={cipher} onChange={(e) => setCipher(e.target.value)} autoComplete="off" placeholder="0x…" />
-          </label>
-          <div className="app-row">
-            <button type="button" className="btn btn-outline" disabled={!cipher.trim()} onClick={read}>
-              Read note
-            </button>
-          </div>
-          {readOut && <pre data-testid="read-note">{readOut}</pre>}
-        </div>
-      </details>
+      </div>)}
     </section>
   );
 }

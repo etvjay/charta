@@ -122,7 +122,7 @@ export function AppLayout() {
       </header>
 
       <main className="app-main">
-        {session.network === "mainnet" && <p className="app-side-note">Mainnet moves real QUSDC.</p>}
+        {session.network === "mainnet" && <p className="app-side-note app-mainnet">Mainnet moves real QUSDC.</p>}
         {choices.length > 0 && !session.signer && (
           <div role="group" aria-label="Choose wallet" className="app-warn">
             <p>Choose a wallet.</p>
@@ -151,8 +151,14 @@ export function AppLayout() {
         {gate === "wallet" && (
           <section className="app-gate">
             <h1>Connect your wallet</h1>
-            <p className="app-note">Use the button at the top right. The wallet signs every request to the API, and it never leaves your browser.</p>
-            <p className="app-note">Charta never asks for your seed phrase or private key. If any page asks for them, close it. Check that the address bar shows this site's real address before you sign.</p>
+            <p className="app-note">Your wallet is your login. It signs every request to the API, and the signature never leaves your browser.</p>
+            <div className="app-row">
+              <button type="button" className="btn btn-dark" onClick={onConnect}>
+                Connect a wallet
+              </button>
+              <span className="app-note">QIE Wallet, Keplr, Bitget and OKX work.</span>
+            </div>
+            <p className="app-note app-safety">Charta never asks for your seed phrase or private key. If any page asks for them, close it. Check that the address bar shows this site's real address before you sign.</p>
           </section>
         )}
         {!gate && <Outlet />}

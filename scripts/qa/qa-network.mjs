@@ -154,7 +154,7 @@ try {
     window.qie = { request: async ({ method, params }) => { const r = await window.__rpc(method, params || []); if (r.error) throw Object.assign(new Error(r.error.message), { code: r.error.code }); return r.result; } };
   });
   const clickText = (sel, text) => page.evaluate((s, t) => { const b = [...document.querySelectorAll(s)].find((x) => x.textContent.trim().startsWith(t)); if (!b) throw new Error("no " + t); b.click(); }, sel, text);
-  const typeInto = async (label, value) => { const h = await page.evaluateHandle((l) => [...document.querySelectorAll("label")].find((x) => x.textContent.startsWith(l)).querySelector("input"), label); const el = h.asElement(); await el.focus(); await page.keyboard.down("Control"); await page.keyboard.press("KeyA"); await page.keyboard.up("Control"); await el.type(value); };
+  const typeInto = async (label, value) => { await page.waitForFunction((l) => [...document.querySelectorAll("label")].some((x) => x.textContent.startsWith(l)), { timeout: 20000 }, label).catch(async () => { if (process.env.FAIL_SHOT) await page.screenshot({ path: process.env.FAIL_SHOT, fullPage: true }); throw new Error("no field " + label + " at " + page.url()); }); const h = await page.evaluateHandle((l) => [...document.querySelectorAll("label")].find((x) => x.textContent.startsWith(l)).querySelector("input"), label); const el = h.asElement(); await el.focus(); await page.keyboard.down("Control"); await page.keyboard.press("KeyA"); await page.keyboard.up("Control"); await el.type(value); };
   const body = () => page.evaluate(() => document.body.innerText);
   const waitText = (t, ms = 60000) => page.waitForFunction((x) => document.body.innerText.includes(x), { timeout: ms }, t);
   const alertText = () => page.evaluate(() => document.querySelector("[role=alert]")?.innerText ?? "");
@@ -186,6 +186,8 @@ try {
     check("no test-QUSDC faucet on this network", NETWORK === "testnet" || !(await body()).includes("Get 100 test QUSDC"));
     throw new Error("PREFLIGHT_STOP");
   }
+  await clickText("a", "2 Fund");
+  await waitText("Create a confidential deal");
   await typeInto("Expires in (days)", DAYS);
   await typeInto("Amount (QUSDC)", DEAL);
   await clickText("button", "Fund the deal");
@@ -206,8 +208,11 @@ try {
 
   if (!err) {
     const before = await token.balanceOf(wallet.address);
-    await clickText("button", "Withdraw to tokens");
-    await page.waitForFunction(() => document.querySelector("[role=alert]") || !document.querySelector('ul[aria-label="Your notes"]'), { timeout: 900000 });
+    const notesBefore = await page.evaluate(() => document.querySelectorAll('ul[aria-label="Your notes"] > li').length);
+    await page.evaluate(() => { const bs = [...document.querySelectorAll("button")].filter((x) => x.textContent.trim().startsWith("Withdraw to tokens")); bs[bs.length - 1].click(); });
+    await page.waitForSelector(".proof-card", { timeout: 60000 }).then(() => check("proof card shows while the transfer runs", true), () => check("proof card shows while the transfer runs", false));
+    if (process.env.PROVE_SHOT) await page.waitForSelector(".proof-card.is-proving", { timeout: 120000 }).then(async () => { await new Promise((r) => setTimeout(r, 4000)); await page.screenshot({ path: process.env.PROVE_SHOT }); }, () => {});
+    await page.waitForFunction((n) => document.querySelector("[role=alert]") || document.querySelectorAll('ul[aria-label="Your notes"] > li').length < n || !document.querySelector('ul[aria-label="Your notes"]'), { timeout: 900000 }, notesBefore);
     err = await alertText();
     const gained = (await token.balanceOf(wallet.address)) - before;
     check(`withdraw ${show(WITHDRAW_U)} QUSDC to the wallet`, !err && gained === WITHDRAW_U, err || `gained ${gained}`);

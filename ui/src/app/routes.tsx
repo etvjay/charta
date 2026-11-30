@@ -1,4 +1,4 @@
-import type { RouteObject } from "react-router-dom";
+import { Navigate, type RouteObject } from "react-router-dom";
 import { SettingsPage } from "./pages/SettingsPage";
 import { DealPage } from "./pages/DealPage";
 import { LegPage } from "./pages/LegPage";
@@ -10,7 +10,8 @@ import { BusinessPage } from "./pages/BusinessPage";
 export const appChildren: RouteObject[] = [
   { index: true, element: <OpenDealPage /> },
   { path: "settings", element: <SettingsPage /> },
-  { path: "transfers", element: <TransfersPage /> },
+  { path: "transfers", element: <Navigate to="/app/transfers/key" replace /> },
+  { path: "transfers/:tab", element: <TransfersPage /> },
   { path: "business", element: <BusinessPage /> },
   { path: "deals/new", element: <NewDealPage /> },
   { path: "deals/:id", element: <DealPage /> },

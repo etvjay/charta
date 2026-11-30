@@ -383,7 +383,7 @@ describe("transfers page", () => {
   const RECIPIENT_CARD = formatCard(RECIPIENT, new SigningKey("0x" + "22".repeat(32)).compressedPublicKey);
 
   it("is in the app nav and explains the limits", async () => {
-    mount("/app/transfers", { transferOps: ops() });
+    mount("/app/transfers/all", { transferOps: ops() });
     expect(within(screen.getByRole("navigation", { name: "App" })).getByRole("link", { name: "Transfers" })).toHaveAttribute("href", "/app/transfers");
     expect(screen.getByText(/only the wallet that created a deal can send from it/i)).toBeInTheDocument();
   });
@@ -391,7 +391,7 @@ describe("transfers page", () => {
   it("funds a deal and lists the note it creates", async () => {
     const user = userEvent.setup();
     const o = ops();
-    mount("/app/transfers", { transferOps: o, noteKey: NOTE_KEY });
+    mount("/app/transfers/all", { transferOps: o, noteKey: NOTE_KEY });
     await user.type(screen.getByLabelText("Amount (QUSDC)"), "42");
     await user.click(screen.getByRole("button", { name: "Fund the deal" }));
     expect(o.createConfidentialDeal).toHaveBeenCalledWith(expect.objectContaining({ amountBaseUnits: "42000000", expiresAt: 1800000000 + 7 * 86400, noteKeyPrivateKey: NOTE_KEY.privateKey }));
@@ -403,7 +403,7 @@ describe("transfers page", () => {
   it("needs a note key to fund a deal", async () => {
     const user = userEvent.setup();
     const o = ops();
-    mount("/app/transfers", { transferOps: o });
+    mount("/app/transfers/all", { transferOps: o });
     await user.type(screen.getByLabelText("Amount (QUSDC)"), "42");
     await user.click(screen.getByRole("button", { name: "Fund the deal" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(/note key first/i);
@@ -415,7 +415,7 @@ describe("transfers page", () => {
     const o = ops();
     let calls = 0;
     const flaky = { getAddress: async () => OTHER, signMessage: async () => "0x" + (++calls).toString(16).padStart(130, "0") };
-    mount("/app/transfers", { transferOps: o, noteKey: NOTE_KEY, signer: flaky, address: OTHER });
+    mount("/app/transfers/all", { transferOps: o, noteKey: NOTE_KEY, signer: flaky, address: OTHER });
     await user.type(screen.getByLabelText("Amount (QUSDC)"), "42");
     await user.click(screen.getByRole("button", { name: "Fund the deal" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(/signs differently each time/);
@@ -426,21 +426,21 @@ describe("transfers page", () => {
     const dealId = "0x" + "31".repeat(32);
     const commitment = noteCommitment({ dealId, legIndex: 0, stealthAddress: getAddress(ADDR), amountBaseUnits: "42000000", ...creatorNoteSecrets(NOTE_KEY.privateKey, dealId) });
     const reader = fakeClaimReader({ head: DEPLOY_BLOCK + 20, logs: [fundedLog(dealId, ADDR, commitment, "42000000", DEPLOY_BLOCK + 5)], failFrom: new Set(), active: new Set([commitment]), spent: new Set(), revoked: false }).reader;
-    mount("/app/transfers", { noteKey: NOTE_KEY, claimReader: reader });
+    mount("/app/transfers/all", { noteKey: NOTE_KEY, claimReader: reader });
     const list = await screen.findByRole("list", { name: "Your notes" });
     expect(within(list).getByText("42 QUSDC")).toBeInTheDocument();
   });
 
   it("warns that deals made before the change cannot be recovered", async () => {
     const reader = fakeClaimReader({ head: DEPLOY_BLOCK + 20, logs: [fundedLog("0x" + "32".repeat(32), ADDR, "0x" + "ee".repeat(32), "9000000", DEPLOY_BLOCK + 5)], failFrom: new Set(), active: new Set(), spent: new Set(), revoked: false }).reader;
-    mount("/app/transfers", { noteKey: NOTE_KEY, claimReader: reader });
+    mount("/app/transfers/all", { noteKey: NOTE_KEY, claimReader: reader });
     expect(await screen.findByText(/cannot be recovered after a reload/)).toBeInTheDocument();
   });
 
   it("mints test QUSDC on testnet and shows the transaction", async () => {
     const user = userEvent.setup();
     const o = ops();
-    mount("/app/transfers", { transferOps: o });
+    mount("/app/transfers/all", { transferOps: o });
     await user.click(screen.getByRole("button", { name: "Get 100 test QUSDC" }));
     expect(o.mintTestQusdc).toHaveBeenCalledWith(expect.objectContaining({ amountBaseUnits: "100000000" }));
     expect(await screen.findByText("0xminttx")).toBeInTheDocument();
@@ -449,7 +449,7 @@ describe("transfers page", () => {
   it("rejects a zero amount without sending", async () => {
     const user = userEvent.setup();
     const o = ops();
-    mount("/app/transfers", { transferOps: o });
+    mount("/app/transfers/all", { transferOps: o });
     await user.type(screen.getByLabelText("Amount (QUSDC)"), "0");
     await user.click(screen.getByRole("button", { name: "Fund the deal" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(/above zero/);
@@ -459,7 +459,7 @@ describe("transfers page", () => {
   it("needs a note key before splitting", async () => {
     const user = userEvent.setup();
     const o = ops();
-    mount("/app/transfers", { transferOps: o, notes: [NOTE], chain: CARD_CHAIN });
+    mount("/app/transfers/all", { transferOps: o, notes: [NOTE], chain: CARD_CHAIN });
     await user.type(screen.getByLabelText("Amount to send (QUSDC)"), "10");
     await user.type(screen.getByLabelText("Recipient card"), RECIPIENT_CARD);
     await user.click(screen.getByRole("button", { name: "Confirm and send" }));
@@ -474,7 +474,7 @@ describe("transfers page", () => {
     const sendReader = fakeClaimReader({ head: 0, logs: [], failFrom: new Set(), active: new Set(), spent: new Set(), revoked: false, deal: { originator: ADDR } }).reader;
     const router = createMemoryRouter(
       [{ path: "/app", element: (<SessionProvider makeClient={() => ({ listDeals: async () => ({ deals: [], total: 0 }) }) as never} makeClaimReader={() => sendReader} transferOps={o as never} now={() => 1800000000000} initial={{ baseUrl: "http://x", apiKey: "", signer: signerWithSig as never, address: ADDR }}><OnChain chain={CARD_CHAIN} /><AppLayout /></SessionProvider>), children: appChildren }],
-      { initialEntries: ["/app/transfers"] }
+      { initialEntries: ["/app/transfers/all"] }
     );
     render(<RouterProvider router={router} />);
     await user.click(screen.getByRole("button", { name: "Create note key" }));
@@ -503,7 +503,7 @@ describe("withdraw note", () => {
       splitNote: vi.fn(),
       withdrawNote: vi.fn(async () => ({ txHash: "0xwithdrawtx", approveTxHash: "0xwapprtx" })),
     };
-    mount("/app/transfers", { transferOps: o, noteKey: NOTE_KEY });
+    mount("/app/transfers/all", { transferOps: o, noteKey: NOTE_KEY });
     await user.type(screen.getByLabelText("Amount (QUSDC)"), "42");
     await user.click(screen.getByRole("button", { name: "Fund the deal" }));
     const list = await screen.findByRole("list", { name: "Your notes" });
@@ -521,7 +521,7 @@ describe("withdraw note", () => {
       splitNote: vi.fn(),
       withdrawNote: vi.fn(async () => { throw new Error("mandate cap too low"); }),
     };
-    mount("/app/transfers", { transferOps: o, noteKey: NOTE_KEY });
+    mount("/app/transfers/all", { transferOps: o, noteKey: NOTE_KEY });
     await user.type(screen.getByLabelText("Amount (QUSDC)"), "42");
     await user.click(screen.getByRole("button", { name: "Fund the deal" }));
     await user.click(within(await screen.findByRole("list", { name: "Your notes" })).getByRole("button", { name: "Withdraw to tokens" }));
