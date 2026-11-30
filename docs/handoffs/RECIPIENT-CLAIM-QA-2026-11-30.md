@@ -252,4 +252,5 @@ The vault's `zkVerifier` and `joinSplitVerifier` are the small adapter contracts
 
 - The real-wallet check (QIE Wallet, Keplr, Bitget, OKX) is not run.
 - The mainnet scan still reads the whole range from the deploy block on every reload. The race made it fast enough (9.8 seconds), but the scan itself is not cached on chain.
+- The chain head and the chain logs are read from different endpoints. Measured on mainnet, the five endpoints' heads differ by 0 to 1 block, and a log read whose `toBlock` is past an endpoint's own head returns what it has with no error. A block in that window can be missed, and the scan moves past it. This predates the read race, which does not make it worse.
 - Both mainnet QA deals keep their unclaimed rest until they expire. `refund-sweep-mainnet-qa.mjs` refunds both and sweeps the QA key back to the deployer.
