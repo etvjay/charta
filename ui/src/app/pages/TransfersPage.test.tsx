@@ -1,4 +1,3 @@
-import { useEffect } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -10,6 +9,7 @@ import { SEND_REASONS, recordSend, resetSendRecords } from "../../transfers/reci
 import { noteCommitment, type Note } from "../../transfers/notes";
 import { NETWORKS } from "../networks";
 import type { ChainConfig } from "../../chain/vault";
+import { CARD_CHAIN, OnChain } from "../../test/chainFixtures";
 import { DEAL_ID, NOTE_PK, NOTE_PUB, NOW, OTHER_WALLET, WALLET, fakeClaimReader, grantLog, noteLog, payloadFor, type FakeVault } from "../../test/claimFixtures";
 
 vi.mock("../../transfers/prove", () => ({ zkFilesAvailable: async () => true }));
@@ -40,15 +40,10 @@ function makeOps(over: Record<string, unknown> = {}) {
     grantRecipientMandate: vi.fn(async () => ({ txHash: "0xgranttx" })),
     revokeRecipientMandate: vi.fn(async () => ({ txHash: "0xrevoketx" })),
     publishNoteKey: vi.fn(async () => ({ txHash: "0xpubtx" })),
+    /** No wallet is published for a key unless a test says so. */
+    walletForKey: vi.fn(async () => null),
     ...over,
   };
-}
-
-/** Sets the session's chain once the page is mounted, for tests that need another network. */
-function OnChain({ chain }: { chain: ChainConfig }) {
-  const s = useSession();
-  useEffect(() => s.setChain(chain), [chain]);
-  return null;
 }
 
 function renderPage(vault: FakeVault, transferOps = makeOps(), notes?: Note[], chain?: ChainConfig) {
@@ -74,6 +69,16 @@ async function typeSend(card: string, amount = "1") {
   await waitFor(() => expect(screen.queryByText(/Checking the chain/)).toBeNull());
   await user.type(screen.getByLabelText("Amount to send (QUSDC)"), amount);
   await user.type(screen.getByLabelText("Recipient card"), card);
+  return user;
+}
+
+/** Waits for the first scan to finish, then types an amount and a recipient note key. */
+async function typeKey(key: string, amount = "1") {
+  const user = userEvent.setup();
+  await screen.findByText("No notes for you yet.");
+  await waitFor(() => expect(screen.queryByText(/Checking the chain/)).toBeNull());
+  await user.type(screen.getByLabelText("Amount to send (QUSDC)"), amount);
+  await user.type(screen.getByLabelText("Recipient note key"), key);
   return user;
 }
 
@@ -170,16 +175,123 @@ describe("TransfersPage: publishing the note key", () => {
     await waitFor(() => expect(button).toBeDisabled());
     expect(screen.getByText("Publishing is not available on this network yet. Senders use your card.")).toBeInTheDocument();
   });
+
+  it("shows your note key, not a card, where the registry is on", async () => {
+    renderPage(vaultWith({}));
+    expect(await screen.findByText(NOTE_PUB)).toBeInTheDocument();
+    expect(screen.queryByText(formatCard(WALLET, NOTE_PUB))).toBeNull();
+  });
+});
+
+describe("TransfersPage: sending by note key", () => {
+  it("shows the note key field, not the card field, where the registry is on", async () => {
+    renderPage(vaultWith({}), makeOps(), [payloadFor()]);
+    expect(await screen.findByLabelText("Recipient note key")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Recipient card")).toBeNull();
+  });
+
+  it.each([
+    ["an uncompressed key", "0x04" + "ab".repeat(64)],
+    ["a short key", RECIPIENT_KEY.slice(0, 40)],
+    ["a key without 0x", RECIPIENT_KEY.slice(2)],
+  ])("refuses %s before any chain call, and sends nothing", async (_name, key) => {
+    const ops = renderPage(vaultWith({}), makeOps(), [payloadFor()]);
+    await typeKey(key);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Paste the 33-byte note key, starting 0x02 or 0x03.");
+    expect(ops.walletForKey).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Confirm and send" })).toBeNull();
+    expect(ops.grantRecipientMandate).not.toHaveBeenCalled();
+    expect(ops.splitNote).not.toHaveBeenCalled();
+  });
+
+  it("says no wallet is published when the registry has none for the key", async () => {
+    const ops = renderPage(vaultWith({}), makeOps(), [payloadFor()]);
+    await typeKey(RECIPIENT_KEY);
+    expect(await screen.findByRole("alert")).toHaveTextContent("No wallet is published for this key. Ask the recipient to publish their key first.");
+    expect(ops.walletForKey).toHaveBeenCalledWith(expect.objectContaining({ publicKey: RECIPIENT_KEY, config: expect.objectContaining({ chainId: 1983 }) }));
+    expect(screen.queryByRole("button", { name: "Confirm and send" })).toBeNull();
+    expect(ops.grantRecipientMandate).not.toHaveBeenCalled();
+  });
+
+  it("says the registry could not be read when the lookup fails", async () => {
+    const ops = makeOps({
+      walletForKey: vi.fn(async () => {
+        throw new Error("rpc down");
+      }),
+    });
+    renderPage(vaultWith({}), ops, [payloadFor()]);
+    await typeKey(RECIPIENT_KEY);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Could not read the note key registry. Try again.");
+    expect(screen.queryByText(/No wallet is published/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Confirm and send" })).toBeNull();
+  });
+
+  it("shows the published wallet, and waits for Confirm before granting or splitting", async () => {
+    const ops = makeOps({ walletForKey: vi.fn(async () => OTHER_WALLET) });
+    renderPage(vaultWith({}), ops, [payloadFor()]);
+    await typeKey(RECIPIENT_KEY);
+    expect(await screen.findByText(/the wallet published for this key/)).toBeInTheDocument();
+    expect(screen.getByText(OTHER_WALLET)).toBeInTheDocument();
+    expect(ops.grantRecipientMandate).not.toHaveBeenCalled();
+    expect(ops.splitNote).not.toHaveBeenCalled();
+  });
+
+  it("grants the published wallet before the split, once Confirm is clicked", async () => {
+    const order: string[] = [];
+    const ops = makeOps({
+      walletForKey: vi.fn(async () => OTHER_WALLET),
+      grantRecipientMandate: vi.fn(async () => {
+        order.push("grant");
+        return { txHash: "0xgranttx" };
+      }),
+      splitNote: vi.fn(async () => {
+        order.push("split");
+        return { sent: SENT, change: CHANGE, txHash: "0xsplittx", approveTxHash: "0xapprtx" };
+      }),
+    });
+    renderPage(vaultWith({}), ops, [payloadFor()]);
+    const user = await typeKey(RECIPIENT_KEY);
+    await user.click(await screen.findByRole("button", { name: "Confirm and send" }));
+    await waitFor(() => expect(ops.splitNote).toHaveBeenCalled());
+    expect(order).toEqual(["grant", "split"]);
+    expect(ops.grantRecipientMandate).toHaveBeenCalledWith(expect.objectContaining({ wallet: OTHER_WALLET, dealId: DEAL_ID, legIndex: 0 }));
+    expect(ops.splitNote).toHaveBeenCalledWith(expect.objectContaining({ recipientAddress: OTHER_WALLET, recipientNoteKey: RECIPIENT_KEY, sendAmountBaseUnits: "1000000" }));
+    expect(screen.queryByTestId("handoff-note")).toBeNull();
+  });
+
+  it("refuses a send from a wallet that is not the deal's creator, and sends nothing", async () => {
+    const ops = makeOps({ walletForKey: vi.fn(async () => OTHER_WALLET) });
+    renderPage(vaultWith({ deal: { originator: OTHER_WALLET } }), ops, [payloadFor()]);
+    const user = await typeKey(RECIPIENT_KEY);
+    await user.click(await screen.findByRole("button", { name: "Confirm and send" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(SEND_REASONS.notCreator);
+    expect(ops.grantRecipientMandate).not.toHaveBeenCalled();
+    expect(ops.splitNote).not.toHaveBeenCalled();
+  });
+
+  it("refuses a send on an expired deal, and sends nothing", async () => {
+    const ops = makeOps({ walletForKey: vi.fn(async () => OTHER_WALLET) });
+    renderPage(vaultWith({ deal: { expiresAt: NOW - 10 } }), ops, [payloadFor()]);
+    const user = await typeKey(RECIPIENT_KEY);
+    await user.click(await screen.findByRole("button", { name: "Confirm and send" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(SEND_REASONS.expired);
+    expect(ops.grantRecipientMandate).not.toHaveBeenCalled();
+    expect(ops.splitNote).not.toHaveBeenCalled();
+  });
 });
 
 describe("TransfersPage: sending to a card", () => {
+  /** The card path, on a chain with no registry. */
+  const renderCard = (vault: FakeVault, transferOps = makeOps(), notes?: Note[]) => renderPage(vault, transferOps, notes, CARD_CHAIN);
+
   it("shows your card with your wallet and your note key", async () => {
-    renderPage(vaultWith({}));
+    renderCard(vaultWith({}));
     expect(await screen.findByText(formatCard(WALLET, NOTE_PUB))).toBeInTheDocument();
   });
 
   it("refuses something that is not a card, and sends nothing", async () => {
-    const ops = renderPage(vaultWith({}), makeOps(), [payloadFor()]);
+    const ops = renderCard(vaultWith({}), makeOps(), [payloadFor()]);
     const user = userEvent.setup();
     await user.type(screen.getByLabelText("Recipient card"), addr(0x55));
     expect(await screen.findByText("That is not a Charta card.")).toBeInTheDocument();
@@ -199,7 +311,7 @@ describe("TransfersPage: sending to a card", () => {
         return { sent: SENT, change: CHANGE, txHash: "0xsplittx", approveTxHash: "0xapprtx" };
       }),
     });
-    renderPage(vaultWith({}), ops, [payloadFor()]);
+    renderCard(vaultWith({}), ops, [payloadFor()]);
     const user = await typeSend(formatCard(OTHER_WALLET, RECIPIENT_KEY));
     await user.click(screen.getByRole("button", { name: "Confirm and send" }));
     await waitFor(() => expect(ops.splitNote).toHaveBeenCalled());
@@ -212,7 +324,7 @@ describe("TransfersPage: sending to a card", () => {
 
   it("sends nothing when the chain refuses the send", async () => {
     const ops = makeOps();
-    renderPage(vaultWith({ deal: { cancelled: true } }), ops, [payloadFor()]);
+    renderCard(vaultWith({ deal: { cancelled: true } }), ops, [payloadFor()]);
     const user = await typeSend(formatCard(OTHER_WALLET, RECIPIENT_KEY));
     await user.click(screen.getByRole("button", { name: "Confirm and send" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(SEND_REASONS.cancelled);
@@ -224,7 +336,7 @@ describe("TransfersPage: sending to a card", () => {
     const grants = Array.from({ length: 15 }, (_, i) => grantLog(addr(0x1000 + i), DEPLOY_BLOCK + 100 + i));
     const ops = makeOps();
     const vault = vaultWith({ logs: grants, mandates: { [OTHER_WALLET.toLowerCase()]: { legMask: 0n, maxAmount: 0n, expiresAt: 0n } } });
-    renderPage(vault, ops, [payloadFor()]);
+    renderCard(vault, ops, [payloadFor()]);
     const user = await typeSend(formatCard(OTHER_WALLET, RECIPIENT_KEY));
     await user.click(screen.getByRole("button", { name: "Confirm and send" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(SEND_REASONS.limit);
@@ -242,7 +354,7 @@ describe("TransfersPage: sending to a card", () => {
     const grants = Array.from({ length: 15 }, (_, i) => grantLog(addr(0x1000 + i), DEPLOY_BLOCK + 100 + i));
     const mandates = { [OTHER_WALLET.toLowerCase()]: { legMask: 0n, maxAmount: 0n, expiresAt: 0n } };
     const ops = makeOps();
-    renderPage(vaultWith({ logs: grants, active: new Set([waiting]), mandates }), ops, [payloadFor()]);
+    renderCard(vaultWith({ logs: grants, active: new Set([waiting]), mandates }), ops, [payloadFor()]);
     const user = await typeSend(formatCard(OTHER_WALLET, RECIPIENT_KEY));
     await user.click(screen.getByRole("button", { name: "Confirm and send" }));
     const region = await screen.findByRole("region", { name: "Recipients on this deal" });

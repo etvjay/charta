@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import { SigningKey, ZeroAddress, type Signer } from "ethers";
-import { lookupNoteKey, lookupWallet, publishNoteKey } from "./registry";
+import { lookupNoteKey, lookupWallet, parseNoteKey, publishNoteKey, walletForKey } from "./registry";
 import type { ChainConfig } from "../chain/vault";
 
 // Test values only. No key here holds funds. The digest and signature match NoteKeyRegistry.t.sol (see noteKey.test.ts).
@@ -109,5 +109,58 @@ describe("lookupNoteKey", () => {
   it("returns the compressed key the wallet published", async () => {
     const f = fakeRegistry();
     await expect(lookupNoteKey({ provider: {} as never, registry: REGISTRY, wallet: WALLET, contractFactory: f.contractFactory as never })).resolves.toBe(PUBLIC_KEY);
+  });
+});
+
+describe("parseNoteKey", () => {
+  it("returns the compressed key in lowercase, without the space around it", () => {
+    expect(parseNoteKey(`  0x${PUBLIC_KEY.slice(2).toUpperCase()}\n`)).toBe(PUBLIC_KEY);
+  });
+
+  it("accepts the 0x02 prefix as well as 0x03", () => {
+    const even = "0x02" + "ab".repeat(32);
+    expect(parseNoteKey(even)).toBe(even);
+  });
+
+  it.each([
+    ["an uncompressed key", "0x04" + "ab".repeat(64)],
+    ["a short key", PUBLIC_KEY.slice(0, 40)],
+    ["a key without 0x", PUBLIC_KEY.slice(2)],
+    ["a key with the prefix 0x00", "0x00" + PUBLIC_KEY.slice(4)],
+    ["a key with extra characters", PUBLIC_KEY + "00"],
+    ["an empty string", ""],
+  ])("refuses %s", (_name, text) => {
+    expect(() => parseNoteKey(text)).toThrow("Paste the 33-byte note key, starting 0x02 or 0x03.");
+  });
+});
+
+describe("walletForKey", () => {
+  it("refuses a key in the wrong form before any contract call", async () => {
+    const f = fakeRegistry();
+    await expect(
+      walletForKey({ config: CONFIG, publicKey: "0x04" + "ab".repeat(64), contractFactory: f.contractFactory as never, read: READ_ONCE })
+    ).rejects.toThrow("Paste the 33-byte note key, starting 0x02 or 0x03.");
+    expect(f.contractFactory).not.toHaveBeenCalled();
+  });
+
+  it("refuses a network with no registry before any contract call", async () => {
+    const f = fakeRegistry();
+    await expect(
+      walletForKey({ config: { ...CONFIG, noteKeyRegistry: undefined }, publicKey: PUBLIC_KEY, contractFactory: f.contractFactory as never, read: READ_ONCE })
+    ).rejects.toThrow("This network has no note key registry yet.");
+    expect(f.contractFactory).not.toHaveBeenCalled();
+  });
+
+  it("returns null when no wallet has published the key", async () => {
+    const f = fakeRegistry({ walletOf: ZeroAddress });
+    await expect(walletForKey({ config: CONFIG, publicKey: PUBLIC_KEY, contractFactory: f.contractFactory as never, read: READ_ONCE })).resolves.toBeNull();
+  });
+
+  it("returns the checksummed wallet that published the key, and looks the key up in lowercase", async () => {
+    const f = fakeRegistry({ walletOf: WALLET.toLowerCase() });
+    await expect(
+      walletForKey({ config: CONFIG, publicKey: "0x" + PUBLIC_KEY.slice(2).toUpperCase(), contractFactory: f.contractFactory as never, read: READ_ONCE })
+    ).resolves.toBe(WALLET);
+    expect(f.contract.walletOf).toHaveBeenCalledWith(PUBLIC_KEY);
   });
 });

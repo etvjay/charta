@@ -15,7 +15,7 @@ import { NETWORKS, type NetworkKey } from "./networks";
 import { getRuntimeConfig } from "../runtimeConfig";
 import { createConfidentialDeal, mintTestQusdc, splitNote, withdrawNote } from "../transfers/chain";
 import { grantRecipientMandate, revokeRecipientMandate } from "../transfers/recipients";
-import { publishNoteKey } from "../transfers/registry";
+import { publishNoteKey, walletForKey } from "../transfers/registry";
 import { deriveNoteKey, type NoteKey } from "../transfers/noteKey";
 import { vaultClaimReader, type ClaimReader, type ClaimScan } from "../transfers/claims";
 import type { Note } from "../transfers/notes";
@@ -47,6 +47,7 @@ export interface TransferOps {
   grantRecipientMandate: typeof grantRecipientMandate;
   revokeRecipientMandate: typeof revokeRecipientMandate;
   publishNoteKey: typeof publishNoteKey;
+  walletForKey: typeof walletForKey;
 }
 
 export interface SessionInitial {
@@ -116,7 +117,7 @@ async function defaultConnectWallet(walletId?: string): Promise<Signer> {
 
 
 const defaultMakeClient: NonNullable<SessionProviderProps["makeClient"]> = (config) => new ChartaClient(config);
-const defaultTransferOps: TransferOps = { createConfidentialDeal, splitNote, withdrawNote, mintTestQusdc, grantRecipientMandate, revokeRecipientMandate, publishNoteKey };
+const defaultTransferOps: TransferOps = { createConfidentialDeal, splitNote, withdrawNote, mintTestQusdc, grantRecipientMandate, revokeRecipientMandate, publishNoteKey, walletForKey };
 const defaultChainOps: ChainOps = { fundDeal, approveTransfer, grantMandate, signClaim };
 
 /** Set VITE_API_URL at build time to point the app at a hosted API. */

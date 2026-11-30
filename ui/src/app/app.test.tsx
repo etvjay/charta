@@ -7,6 +7,8 @@ import { SessionProvider } from "./session";
 import { appChildren } from "./routes";
 import { ChartaApiError, type ScopedDealView } from "../api/client";
 import { fakeClaimReader } from "../test/claimFixtures";
+import { CARD_CHAIN, OnChain } from "../test/chainFixtures";
+import type { ChainConfig } from "../chain/vault";
 import { getAddress, Interface, SigningKey, type Log } from "ethers";
 import { NETWORKS } from "./networks";
 import type { ClaimReader } from "../transfers/claims";
@@ -48,7 +50,7 @@ const created = {
   totalAmountBaseUnits: "42000000", expiresAt: 1900000000, commitments: ["0x" + "44".repeat(32)], legThresholds: [1],
 };
 
-function mount(path: string, opts: { view?: ScopedDealView; connected?: boolean; transferOps?: unknown; noKey?: boolean; deals?: unknown[]; listFails?: boolean; getView?: ReturnType<typeof vi.fn>; connectWallet?: (id?: string) => Promise<never>; listWallets?: () => Promise<unknown[]>; noteKey?: NoteKey; notes?: Note[]; claimReader?: ClaimReader; signer?: unknown; address?: string } = {}) {
+function mount(path: string, opts: { view?: ScopedDealView; connected?: boolean; transferOps?: unknown; noKey?: boolean; deals?: unknown[]; listFails?: boolean; getView?: ReturnType<typeof vi.fn>; connectWallet?: (id?: string) => Promise<never>; listWallets?: () => Promise<unknown[]>; noteKey?: NoteKey; notes?: Note[]; claimReader?: ClaimReader; signer?: unknown; address?: string; chain?: ChainConfig } = {}) {
   const client = {
     listDeals: opts.listFails ? vi.fn().mockRejectedValue(new ChartaApiError(0, "Could not reach the API")) : vi.fn(async () => ({ deals: opts.deals ?? [], total: (opts.deals ?? []).length })),
     getView: opts.getView ?? vi.fn(async () => opts.view ?? viewOf([leg("ACTOR")])),
@@ -68,6 +70,7 @@ function mount(path: string, opts: { view?: ScopedDealView; connected?: boolean;
       path: "/app",
       element: (
         <SessionProvider makeClient={() => client as never} connectWallet={opts.connectWallet ?? (async () => signer)} listWallets={opts.listWallets as never} chainOps={chainOps as never} makeClaimReader={opts.claimReader ? () => opts.claimReader as ClaimReader : noClaims} now={() => 1800000000000} initial={initial} transferOps={opts.transferOps as never}>
+          {opts.chain && <OnChain chain={opts.chain} />}
           <AppLayout />
         </SessionProvider>
       ),
@@ -456,7 +459,7 @@ describe("transfers page", () => {
   it("needs a note key before splitting", async () => {
     const user = userEvent.setup();
     const o = ops();
-    mount("/app/transfers", { transferOps: o, notes: [NOTE] });
+    mount("/app/transfers", { transferOps: o, notes: [NOTE], chain: CARD_CHAIN });
     await user.type(screen.getByLabelText("Amount to send (QUSDC)"), "10");
     await user.type(screen.getByLabelText("Recipient card"), RECIPIENT_CARD);
     await user.click(screen.getByRole("button", { name: "Confirm and send" }));
@@ -470,7 +473,7 @@ describe("transfers page", () => {
     // The sender's own deal, so the creator check passes. The send needs the scan that runs on connect.
     const sendReader = fakeClaimReader({ head: 0, logs: [], failFrom: new Set(), active: new Set(), spent: new Set(), revoked: false, deal: { originator: ADDR } }).reader;
     const router = createMemoryRouter(
-      [{ path: "/app", element: (<SessionProvider makeClient={() => ({ listDeals: async () => ({ deals: [], total: 0 }) }) as never} makeClaimReader={() => sendReader} transferOps={o as never} now={() => 1800000000000} initial={{ baseUrl: "http://x", apiKey: "", signer: signerWithSig as never, address: ADDR }}><AppLayout /></SessionProvider>), children: appChildren }],
+      [{ path: "/app", element: (<SessionProvider makeClient={() => ({ listDeals: async () => ({ deals: [], total: 0 }) }) as never} makeClaimReader={() => sendReader} transferOps={o as never} now={() => 1800000000000} initial={{ baseUrl: "http://x", apiKey: "", signer: signerWithSig as never, address: ADDR }}><OnChain chain={CARD_CHAIN} /><AppLayout /></SessionProvider>), children: appChildren }],
       { initialEntries: ["/app/transfers"] }
     );
     render(<RouterProvider router={router} />);

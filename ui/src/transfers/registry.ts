@@ -61,6 +61,38 @@ export async function lookupNoteKey({
   return key === "0x" ? null : key.toLowerCase();
 }
 
+/** A compressed note key: 0x02 or 0x03, then 32 bytes in hex. Hex letters may be upper or lower case. */
+const NOTE_KEY_FORM = /^0x0[23][0-9a-fA-F]{64}$/;
+const KEY_REFUSED = "Paste the 33-byte note key, starting 0x02 or 0x03.";
+
+/** The note key in pasted text, trimmed and in lowercase. Any other form is refused, so no chain call is made with it. */
+export function parseNoteKey(text: string): string {
+  const key = text.trim();
+  if (!NOTE_KEY_FORM.test(key)) throw new Error(KEY_REFUSED);
+  return key.toLowerCase();
+}
+
+/**
+ * The wallet the chain published for this compressed note key, or null when no wallet has published it. The read goes
+ * through the read endpoints with retry, so a failed read throws instead of looking like an unpublished key.
+ */
+export async function walletForKey({
+  config,
+  publicKey,
+  contractFactory = defaultFactory,
+  read,
+}: {
+  config: ChainConfig;
+  publicKey: string;
+  contractFactory?: RegistryFactory;
+  read?: ReadRetryOptions;
+}): Promise<string | null> {
+  const key = parseNoteKey(publicKey);
+  const registry = config.noteKeyRegistry;
+  if (!registry) throw new Error("This network has no note key registry yet.");
+  return withReadRetry(readNetworkFor(config.chainId), (provider) => lookupWallet({ provider, registry, publicKey: key, contractFactory }), read);
+}
+
 /** The read network for a chain id. The registry is on QIE Testnet and QIE Mainnet only. */
 function readNetworkFor(chainId: number): ReadNetwork {
   if (chainId === 1990) return "mainnet";

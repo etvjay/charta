@@ -8,6 +8,7 @@ import { decryptNote, noteCommitment, type Note } from "../../transfers/notes";
 import { zkFilesAvailable } from "../../transfers/prove";
 import { refreshClaims, type ClaimRow, type ClaimScan } from "../../transfers/claims";
 import { assertStableSigning } from "../../transfers/noteKey";
+import { parseNoteKey } from "../../transfers/registry";
 import { creatorDealsWithoutSecrets, recoverCreatorNotes } from "../../transfers/recovery";
 import { MAX_LIVE_RECIPIENTS, SEND_REASONS, checkSend, liveRecipientsWithRevoke, recordSend, sendRecords, type LiveRecipient } from "../../transfers/recipients";
 import type { IncomingNote } from "../../transfers/incoming";
@@ -47,20 +48,67 @@ function grantsOf(scan: ClaimScan | null, chainId: number, dealId: string): Arra
   return scan.grants.filter((g) => g.dealId.toLowerCase() === dealId.toLowerCase());
 }
 
+/** The note key in the field, or the reason it is not one. An empty field has neither. */
+function readKeyField(text: string): { key: string | null; error: string } {
+  if (!text.trim()) return { key: null, error: "" };
+  try {
+    return { key: parseNoteKey(text), error: "" };
+  } catch (err) {
+    return { key: null, error: err instanceof Error ? err.message : "Paste the 33-byte note key, starting 0x02 or 0x03." };
+  }
+}
+
+/** A note key typed into the field, with the wallet the chain published for it. `wallet` is null when none has. */
+interface KeyLookup {
+  key: string;
+  wallet: string | null;
+  error: string;
+}
+
+const NOT_PUBLISHED = "No wallet is published for this key. Ask the recipient to publish their key first.";
+const LOOKUP_FAILED = "Could not read the note key registry. Try again.";
+
 function NoteCard({
   note,
+  registry,
   onSend,
+  onLookup,
   onWithdraw,
   busy,
 }: {
   note: Note;
+  /** Where the registry is on, the field takes a note key and the wallet comes from the chain. Elsewhere it takes a card. */
+  registry: boolean;
   onSend: (note: Note, amount: string, card: Card) => void;
+  onLookup: (publicKey: string) => Promise<string | null>;
   onWithdraw: (note: Note) => void;
   busy: boolean;
 }) {
   const [amount, setAmount] = useState("");
-  const [cardText, setCardText] = useState("");
-  const { card, error: cardError } = useMemo(() => readCardField(cardText), [cardText]);
+  const [text, setText] = useState("");
+  const [lookup, setLookup] = useState<KeyLookup | null>(null);
+  const cardField = useMemo(() => readCardField(text), [text]);
+  const keyField = useMemo(() => readKeyField(text), [text]);
+  const key = registry ? keyField.key : null;
+
+  // Looks up the wallet once a complete key is in the field. A result for a key that has since changed is dropped.
+  // The effect is keyed on the key alone: onLookup changes on every render. The card remounts when the chain changes
+  // (see the list key), so a lookup never outlives its chain.
+  useEffect(() => {
+    if (!key) return;
+    let live = true;
+    onLookup(key).then(
+      (wallet) => live && setLookup({ key, wallet, error: "" }),
+      () => live && setLookup({ key, wallet: null, error: LOOKUP_FAILED })
+    );
+    return () => {
+      live = false;
+    };
+  }, [key]);
+
+  const found = key && lookup?.key === key ? lookup : null;
+  const recipient: Card | null = registry ? (found?.wallet ? { wallet: found.wallet, publicKey: found.key } : null) : cardField.card;
+  const fieldError = registry ? keyField.error : cardField.error;
   return (
     <li className="app-action">
       <p>
@@ -71,26 +119,45 @@ function NoteCard({
         <input value={amount} inputMode="decimal" onChange={(e) => setAmount(e.target.value)} />
       </label>
       <label>
-        Recipient card
+        {registry ? "Recipient note key" : "Recipient card"}
         <input
-          value={cardText}
-          onChange={(e) => setCardText(e.target.value)}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
           autoComplete="off"
           spellCheck={false}
-          placeholder="charta-card-v1:0x…:0x…"
+          placeholder={registry ? "0x02… or 0x03…" : "charta-card-v1:0x…:0x…"}
         />
       </label>
-      {cardError && (
+      {fieldError && (
         <p role="alert" className="app-error">
-          {cardError}
+          {fieldError}
         </p>
       )}
-      {card && (
+      {key && !found && <p className="app-status">Looking up the wallet for this key…</p>}
+      {found?.error && (
+        <p role="alert" className="app-error">
+          {found.error}
+        </p>
+      )}
+      {found && !found.error && !found.wallet && (
+        <p role="alert" className="app-error">
+          {NOT_PUBLISHED}
+        </p>
+      )}
+      {recipient && (
         <div className="app-row">
           <p className="app-note">
-            Send to <Copyable value={card.wallet} label="recipient wallet" full />, from the card. The chain has not checked this wallet.
+            {registry ? (
+              <>
+                Send to <Copyable value={recipient.wallet} label="recipient wallet" full />, the wallet published for this key.
+              </>
+            ) : (
+              <>
+                Send to <Copyable value={recipient.wallet} label="recipient wallet" full />, from the card. The chain has not checked this wallet.
+              </>
+            )}
           </p>
-          <button type="button" className="btn btn-dark" disabled={busy} onClick={() => onSend(note, amount, card)}>
+          <button type="button" className="btn btn-dark" disabled={busy} onClick={() => onSend(note, amount, recipient)}>
             Confirm and send
           </button>
         </div>
@@ -122,6 +189,9 @@ export function TransfersPage() {
   const [recipientView, setRecipientView] = useState<{ dealId: string; legIndex: number; rows: LiveRecipient[] } | null>(null);
   const [published, setPublished] = useState<string | null>(null);
   const busy = step !== null;
+  const registry = Boolean(s.chain.noteKeyRegistry);
+  /** The wallet the chain published for a note key. A failed read rejects, so the field can say so. */
+  const lookupWallet = async (publicKey: string) => s.transferOps.walletForKey({ config: s.chain, publicKey });
 
   useEffect(() => {
     let live = true;
@@ -232,10 +302,10 @@ export function TransfersPage() {
     });
 
   /**
-   * Sends part of a note to a recipient card. The chain is read first, so the recipient count includes grants made since
+   * Sends part of a note to a recipient, by card or by note key. The chain is read first, so the recipient count includes grants made since
    * the last scan. The mandate is granted before the split, so the recipient can claim the note the split makes.
    */
-  const sendToCard = (note: Note, amt: string, card: Card) =>
+  const sendTo = (note: Note, amt: string, card: Card) =>
     run(async () => {
       const units = toBaseUnits(amt);
       if (!units) throw new Error("The amount to send must be above zero, with at most 6 decimals.");
@@ -371,7 +441,7 @@ export function TransfersPage() {
         </p>
       )}
 
-      <h2>1. Your card</h2>
+      <h2>{registry ? "1. Your note key" : "1. Your card"}</h2>
       {!s.noteKey ? (
         <div className="app-row">
           <button type="button" className="btn btn-outline" disabled={busy || !s.signer} onClick={makeKey}>
@@ -379,13 +449,18 @@ export function TransfersPage() {
           </button>
           <span className="app-note">Your wallet signs one message. Nothing is sent to the chain.</span>
         </div>
+      ) : s.address && registry ? (
+        <p>
+          Share this note key. Publish it below first, so senders can find your wallet from it.{" "}
+          <Copyable value={s.noteKey.publicKey} label="note key" full />
+        </p>
       ) : s.address ? (
         <p>
           Share this card so others can send you notes. It holds your wallet and your note key:{" "}
           <Copyable value={formatCard(s.address, s.noteKey.publicKey)} label="card" full />
         </p>
       ) : (
-        <p className="app-empty">Connect your wallet to make your card.</p>
+        <p className="app-empty">{registry ? "Connect your wallet to show your note key." : "Connect your wallet to make your card."}</p>
       )}
       {s.address && s.noteKey && (
         <div className="app-row">
@@ -459,7 +534,7 @@ export function TransfersPage() {
       ) : (
         <ul className="app-actions" aria-label="Your notes">
           {s.notes.map((n) => (
-            <NoteCard key={n.salt} note={n} busy={busy} onSend={sendToCard} onWithdraw={withdraw} />
+            <NoteCard key={`${s.chain.chainId}:${n.salt}`} note={n} registry={registry} busy={busy} onLookup={lookupWallet} onSend={sendTo} onWithdraw={withdraw} />
           ))}
         </ul>
       )}
