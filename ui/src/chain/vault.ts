@@ -6,6 +6,10 @@ export interface ChainConfig {
   chainId: number;
   vault: string;
   token: string;
+  /** First block that can hold a vault event. Discovery scans from here. */
+  deployBlock?: number;
+  /** NoteKeyRegistry address. Unset means card mode, with no on-chain key lookup. */
+  noteKeyRegistry?: string;
 }
 
 type ContractFactory = (address: string, abi: readonly string[], signer: Signer) => unknown;
