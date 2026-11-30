@@ -7,12 +7,29 @@ import { SessionProvider } from "./session";
 import { appChildren } from "./routes";
 import { ChartaApiError, type ScopedDealView } from "../api/client";
 import { fakeClaimReader } from "../test/claimFixtures";
+import { getAddress, Interface, SigningKey, type Log } from "ethers";
+import { NETWORKS } from "./networks";
+import type { ClaimReader } from "../transfers/claims";
+import type { NoteKey } from "../transfers/noteKey";
+import { noteCommitment, type Note } from "../transfers/notes";
+import { creatorNoteSecrets } from "../transfers/recovery";
+import { VAULT_READ_ABI } from "../transfers/vaultRead";
 
 const ADDR = "0xabc0000000000000000000000000000000000001";
 const signer = { getAddress: async () => ADDR, signMessage: async () => "0xsig" } as never;
 const D1 = "0x" + "99".repeat(32);
 /** A claim reader with no notes, so tests make no RPC calls. */
 const noClaims = () => fakeClaimReader({ head: 0, logs: [], failFrom: new Set(), active: new Set(), spent: new Set(), revoked: false }).reader;
+/** Throwaway note key for these tests. It holds no funds. */
+const NOTE_KEY: NoteKey = { privateKey: "0x" + "11".repeat(32), publicKey: new SigningKey("0x" + "11".repeat(32)).compressedPublicKey };
+const OTHER = "0xdef0000000000000000000000000000000000002";
+const DEPLOY_BLOCK = NETWORKS.testnet.deployBlock as number;
+const vaultInterface = new Interface(VAULT_READ_ABI);
+/** The DealFunded log the vault emits when it funds a deal. */
+function fundedLog(dealId: string, originator: string, dealRoot: string, totalFunded: string, blockNumber: number): Log {
+  const { topics, data } = vaultInterface.encodeEventLog("DealFunded", [dealId, originator, dealRoot, totalFunded, 1, 1900000000]);
+  return { topics, data, blockNumber, transactionHash: "0x" + "ab".repeat(32) } as unknown as Log;
+}
 
 function leg(role: string, i = 0, extra: object = {}) {
   return {
@@ -30,7 +47,7 @@ const created = {
   totalAmountBaseUnits: "42000000", expiresAt: 1900000000, commitments: ["0x" + "44".repeat(32)], legThresholds: [1],
 };
 
-function mount(path: string, opts: { view?: ScopedDealView; connected?: boolean; transferOps?: unknown; noKey?: boolean; deals?: unknown[]; listFails?: boolean; getView?: ReturnType<typeof vi.fn>; connectWallet?: (id?: string) => Promise<never>; listWallets?: () => Promise<unknown[]> } = {}) {
+function mount(path: string, opts: { view?: ScopedDealView; connected?: boolean; transferOps?: unknown; noKey?: boolean; deals?: unknown[]; listFails?: boolean; getView?: ReturnType<typeof vi.fn>; connectWallet?: (id?: string) => Promise<never>; listWallets?: () => Promise<unknown[]>; noteKey?: NoteKey; notes?: Note[]; claimReader?: ClaimReader; signer?: unknown; address?: string } = {}) {
   const client = {
     listDeals: opts.listFails ? vi.fn().mockRejectedValue(new ChartaApiError(0, "Could not reach the API")) : vi.fn(async () => ({ deals: opts.deals ?? [], total: (opts.deals ?? []).length })),
     getView: opts.getView ?? vi.fn(async () => opts.view ?? viewOf([leg("ACTOR")])),
@@ -44,12 +61,12 @@ function mount(path: string, opts: { view?: ScopedDealView; connected?: boolean;
     grantMandate: vi.fn(async () => ({ txHash: "0xmandatetx" })),
     signClaim: vi.fn(async () => ({ signature: "0xclaimsig", actor: ADDR })),
   };
-  const initial = opts.connected === false ? undefined : { baseUrl: "http://localhost:8080", apiKey: opts.noKey ? "" : "k", signer, address: ADDR };
+  const initial = opts.connected === false ? undefined : { baseUrl: "http://localhost:8080", apiKey: opts.noKey ? "" : "k", signer: (opts.signer ?? signer) as never, address: opts.address ?? ADDR, noteKey: opts.noteKey, notes: opts.notes };
   const router = createMemoryRouter(
     [{
       path: "/app",
       element: (
-        <SessionProvider makeClient={() => client as never} connectWallet={opts.connectWallet ?? (async () => signer)} listWallets={opts.listWallets as never} chainOps={chainOps as never} makeClaimReader={noClaims} now={() => 1800000000000} initial={initial} transferOps={opts.transferOps as never}>
+        <SessionProvider makeClient={() => client as never} connectWallet={opts.connectWallet ?? (async () => signer)} listWallets={opts.listWallets as never} chainOps={chainOps as never} makeClaimReader={opts.claimReader ? () => opts.claimReader as ClaimReader : noClaims} now={() => 1800000000000} initial={initial} transferOps={opts.transferOps as never}>
           <AppLayout />
         </SessionProvider>
       ),
@@ -365,13 +382,50 @@ describe("transfers page", () => {
   it("funds a deal and lists the note it creates", async () => {
     const user = userEvent.setup();
     const o = ops();
-    mount("/app/transfers", { transferOps: o });
+    mount("/app/transfers", { transferOps: o, noteKey: NOTE_KEY });
     await user.type(screen.getByLabelText("Amount (QUSDC)"), "42");
     await user.click(screen.getByRole("button", { name: "Fund the deal" }));
-    expect(o.createConfidentialDeal).toHaveBeenCalledWith(expect.objectContaining({ amountBaseUnits: "42000000", expiresAt: 1800000000 + 7 * 86400 }));
+    expect(o.createConfidentialDeal).toHaveBeenCalledWith(expect.objectContaining({ amountBaseUnits: "42000000", expiresAt: 1800000000 + 7 * 86400, noteKeyPrivateKey: NOTE_KEY.privateKey }));
     const list = await screen.findByRole("list", { name: "Your notes" });
     expect(within(list).getByText("42 QUSDC")).toBeInTheDocument();
     expect(await screen.findByText("0xfundtx2")).toBeInTheDocument();
+  });
+
+  it("needs a note key to fund a deal", async () => {
+    const user = userEvent.setup();
+    const o = ops();
+    mount("/app/transfers", { transferOps: o });
+    await user.type(screen.getByLabelText("Amount (QUSDC)"), "42");
+    await user.click(screen.getByRole("button", { name: "Fund the deal" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/note key first/i);
+    expect(o.createConfidentialDeal).not.toHaveBeenCalled();
+  });
+
+  it("refuses to fund with a wallet that signs the note message differently", async () => {
+    const user = userEvent.setup();
+    const o = ops();
+    let calls = 0;
+    const flaky = { getAddress: async () => OTHER, signMessage: async () => "0x" + (++calls).toString(16).padStart(130, "0") };
+    mount("/app/transfers", { transferOps: o, noteKey: NOTE_KEY, signer: flaky, address: OTHER });
+    await user.type(screen.getByLabelText("Amount (QUSDC)"), "42");
+    await user.click(screen.getByRole("button", { name: "Fund the deal" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/signs differently each time/);
+    expect(o.createConfidentialDeal).not.toHaveBeenCalled();
+  });
+
+  it("recovers the first note of a deal made with this note key after a reload", async () => {
+    const dealId = "0x" + "31".repeat(32);
+    const commitment = noteCommitment({ dealId, legIndex: 0, stealthAddress: getAddress(ADDR), amountBaseUnits: "42000000", ...creatorNoteSecrets(NOTE_KEY.privateKey, dealId) });
+    const reader = fakeClaimReader({ head: DEPLOY_BLOCK + 20, logs: [fundedLog(dealId, ADDR, commitment, "42000000", DEPLOY_BLOCK + 5)], failFrom: new Set(), active: new Set([commitment]), spent: new Set(), revoked: false }).reader;
+    mount("/app/transfers", { noteKey: NOTE_KEY, claimReader: reader });
+    const list = await screen.findByRole("list", { name: "Your notes" });
+    expect(within(list).getByText("42 QUSDC")).toBeInTheDocument();
+  });
+
+  it("warns that deals made before the change cannot be recovered", async () => {
+    const reader = fakeClaimReader({ head: DEPLOY_BLOCK + 20, logs: [fundedLog("0x" + "32".repeat(32), ADDR, "0x" + "ee".repeat(32), "9000000", DEPLOY_BLOCK + 5)], failFrom: new Set(), active: new Set(), spent: new Set(), revoked: false }).reader;
+    mount("/app/transfers", { noteKey: NOTE_KEY, claimReader: reader });
+    expect(await screen.findByText(/cannot be recovered after a reload/)).toBeInTheDocument();
   });
 
   it("mints test QUSDC on testnet and shows the transaction", async () => {
@@ -396,10 +450,7 @@ describe("transfers page", () => {
   it("needs a note key before splitting", async () => {
     const user = userEvent.setup();
     const o = ops();
-    mount("/app/transfers", { transferOps: o });
-    await user.type(screen.getByLabelText("Amount (QUSDC)"), "42");
-    await user.click(screen.getByRole("button", { name: "Fund the deal" }));
-    await screen.findByRole("list", { name: "Your notes" });
+    mount("/app/transfers", { transferOps: o, notes: [NOTE] });
     await user.type(screen.getByLabelText("Amount to send (QUSDC)"), "10");
     await user.click(screen.getByRole("button", { name: "Split and send" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(/note key first/i);
@@ -439,7 +490,7 @@ describe("withdraw note", () => {
       splitNote: vi.fn(),
       withdrawNote: vi.fn(async () => ({ txHash: "0xwithdrawtx", approveTxHash: "0xwapprtx" })),
     };
-    mount("/app/transfers", { transferOps: o });
+    mount("/app/transfers", { transferOps: o, noteKey: NOTE_KEY });
     await user.type(screen.getByLabelText("Amount (QUSDC)"), "42");
     await user.click(screen.getByRole("button", { name: "Fund the deal" }));
     const list = await screen.findByRole("list", { name: "Your notes" });
@@ -457,7 +508,7 @@ describe("withdraw note", () => {
       splitNote: vi.fn(),
       withdrawNote: vi.fn(async () => { throw new Error("mandate cap too low"); }),
     };
-    mount("/app/transfers", { transferOps: o });
+    mount("/app/transfers", { transferOps: o, noteKey: NOTE_KEY });
     await user.type(screen.getByLabelText("Amount (QUSDC)"), "42");
     await user.click(screen.getByRole("button", { name: "Fund the deal" }));
     await user.click(within(await screen.findByRole("list", { name: "Your notes" })).getByRole("button", { name: "Withdraw to tokens" }));

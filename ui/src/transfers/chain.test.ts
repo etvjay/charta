@@ -7,9 +7,12 @@ import { createRequire } from "node:module";
 import { createConfidentialDeal, mintTestQusdc, splitNote, withdrawNote } from "./chain";
 import { FALLBACK_GAS } from "../chain/preflight";
 import { decryptNote, noteCommitment } from "./notes";
+import { creatorNoteSecrets, recoverCreatorNotes } from "./recovery";
 import type { ClaimInput, JoinSplitInput } from "./prove";
 
 const config = { chainId: 1983, vault: "0x" + "aa".repeat(20), token: "0x" + "bb".repeat(20) };
+// Throwaway note key for these tests. It holds no funds.
+const NOTE_KEY = "0x" + "11".repeat(32);
 const CLAIM_WASM = fileURLToPath(new URL("../../../circuits/build/deal_claim_js/deal_claim.wasm", import.meta.url));
 const WASM = fileURLToPath(new URL("../../../circuits/build/joinsplit_js/joinsplit.wasm", import.meta.url));
 beforeEach(() => {
@@ -53,7 +56,7 @@ describe("createConfidentialDeal", () => {
   it("approves, funds with the note commitment, and grants the creator a mandate", async () => {
     const signer = Wallet.createRandom();
     const { calls, factory } = fakeContracts();
-    const out = await createConfidentialDeal({ signer, config, amountBaseUnits: "42000000", expiresAt: 1900000000, contractFactory: factory });
+    const out = await createConfidentialDeal({ noteKeyPrivateKey: NOTE_KEY, signer, config, amountBaseUnits: "42000000", expiresAt: 1900000000, contractFactory: factory });
     expect(calls.map((c) => c.name)).toEqual(["approve", "createAndFundDeal", "grantMandate"]);
     const create = calls[1].args;
     expect(create[0]).toBe(out.dealId);
@@ -65,13 +68,33 @@ describe("createConfidentialDeal", () => {
 
   it("skips the approval when the allowance already covers it", async () => {
     const { calls, factory } = fakeContracts(10n ** 12n);
-    await createConfidentialDeal({ signer: Wallet.createRandom(), config, amountBaseUnits: "1", expiresAt: 1900000000, contractFactory: factory });
+    await createConfidentialDeal({ noteKeyPrivateKey: NOTE_KEY, signer: Wallet.createRandom(), config, amountBaseUnits: "1", expiresAt: 1900000000, contractFactory: factory });
     expect(calls.map((c) => c.name)).toEqual(["createAndFundDeal", "grantMandate"]);
+  });
+
+  it("derives the first note's salt and secret from the note key and the deal ID", async () => {
+    const { factory } = fakeContracts();
+    const out = await createConfidentialDeal({ noteKeyPrivateKey: NOTE_KEY, signer: Wallet.createRandom(), config, amountBaseUnits: "42000000", expiresAt: 1900000000, contractFactory: factory });
+    expect(out.note.salt).toBe(creatorNoteSecrets(NOTE_KEY, out.dealId).salt);
+    expect(out.note.secret).toBe(creatorNoteSecrets(NOTE_KEY, out.dealId).secret);
+  });
+
+  it("gives the creator back the same note from the scan after a reload", async () => {
+    const signer = Wallet.createRandom();
+    const { factory } = fakeContracts();
+    const out = await createConfidentialDeal({ noteKeyPrivateKey: NOTE_KEY, signer, config, amountBaseUnits: "42000000", expiresAt: 1900000000, contractFactory: factory });
+    const recovered = await recoverCreatorNotes({
+      creator: signer.address,
+      noteKeyPrivateKey: NOTE_KEY,
+      funded: [{ dealId: out.dealId, originator: signer.address, dealRoot: noteCommitment(out.note), totalFunded: "42000000", legCount: 1 }],
+      vault: { isCommitmentActive: async () => true },
+    });
+    expect(recovered).toEqual([out.note]);
   });
 
   it("rejects a zero amount before sending anything", async () => {
     const { calls, factory } = fakeContracts();
-    await expect(createConfidentialDeal({ signer: Wallet.createRandom(), config, amountBaseUnits: "0", expiresAt: 1, contractFactory: factory })).rejects.toThrow(/above zero/);
+    await expect(createConfidentialDeal({ noteKeyPrivateKey: NOTE_KEY, signer: Wallet.createRandom(), config, amountBaseUnits: "0", expiresAt: 1, contractFactory: factory })).rejects.toThrow(/above zero/);
     expect(calls).toHaveLength(0);
   });
 });
@@ -82,7 +105,7 @@ describe("splitNote", () => {
     const recipient = Wallet.createRandom();
     const own = Wallet.createRandom();
     const fake = fakeContracts(10n ** 12n);
-    const created = await createConfidentialDeal({ signer, config, amountBaseUnits: "10000000000", expiresAt: 1900000000, contractFactory: fake.factory });
+    const created = await createConfidentialDeal({ noteKeyPrivateKey: NOTE_KEY, signer, config, amountBaseUnits: "10000000000", expiresAt: 1900000000, contractFactory: fake.factory });
     fake.calls.length = 0;
     return { signer, recipient, own, fake, note: created.note };
   }
@@ -141,7 +164,7 @@ describe("withdrawNote", () => {
   it("approves the claim digest, proves with inputs the real claim circuit accepts, then claims to the note address", async () => {
     const signer = Wallet.createRandom();
     const fake = fakeContracts(10n ** 12n);
-    const created = await createConfidentialDeal({ signer, config, amountBaseUnits: "7000000", expiresAt: 1900000000, contractFactory: fake.factory });
+    const created = await createConfidentialDeal({ noteKeyPrivateKey: NOTE_KEY, signer, config, amountBaseUnits: "7000000", expiresAt: 1900000000, contractFactory: fake.factory });
     fake.calls.length = 0;
     let seen: ClaimInput | undefined;
     const prover = vi.fn(async (i: ClaimInput) => {
@@ -168,7 +191,7 @@ describe("withdrawNote", () => {
   it("does not send the claim when proving fails", async () => {
     const signer = Wallet.createRandom();
     const fake = fakeContracts(10n ** 12n);
-    const created = await createConfidentialDeal({ signer, config, amountBaseUnits: "1", expiresAt: 1900000000, contractFactory: fake.factory });
+    const created = await createConfidentialDeal({ noteKeyPrivateKey: NOTE_KEY, signer, config, amountBaseUnits: "1", expiresAt: 1900000000, contractFactory: fake.factory });
     fake.calls.length = 0;
     await expect(withdrawNote({ signer, config, note: created.note, prover: async () => { throw new Error("no proof"); }, contractFactory: fake.factory })).rejects.toThrow(/no proof/);
     expect(fake.calls.map((c) => c.name)).not.toContain("claim");
@@ -211,7 +234,7 @@ describe("mintTestQusdc", () => {
 describe("wallet writes when the wallet cannot estimate gas", () => {
   it("createConfidentialDeal retries approve, create, and grant with their fixed gas limits", async () => {
     const { calls, factory } = fakeContracts(0n, ["approve", "createAndFundDeal", "grantMandate"]);
-    await createConfidentialDeal({ signer: Wallet.createRandom(), config, amountBaseUnits: "42000000", expiresAt: 1900000000, contractFactory: factory });
+    await createConfidentialDeal({ noteKeyPrivateKey: NOTE_KEY, signer: Wallet.createRandom(), config, amountBaseUnits: "42000000", expiresAt: 1900000000, contractFactory: factory });
     expect(calls.map((c) => c.name)).toEqual(["approve", "approve", "createAndFundDeal", "createAndFundDeal", "grantMandate", "grantMandate"]);
     expect(calls[0].args).toHaveLength(2);
     expect(calls[1].args.at(-1)).toEqual({ gasLimit: FALLBACK_GAS.approve });
@@ -222,7 +245,7 @@ describe("wallet writes when the wallet cannot estimate gas", () => {
   it("sends the approval with twice the gas the official RPC estimates", async () => {
     vi.stubGlobal("fetch", vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: "0xb427" }))));
     const { calls, factory } = fakeContracts(0n, ["approve"]);
-    await createConfidentialDeal({ signer: Wallet.createRandom(), config, amountBaseUnits: "42000000", expiresAt: 1900000000, contractFactory: factory });
+    await createConfidentialDeal({ noteKeyPrivateKey: NOTE_KEY, signer: Wallet.createRandom(), config, amountBaseUnits: "42000000", expiresAt: 1900000000, contractFactory: factory });
     expect(calls[1].args.at(-1)).toEqual({ gasLimit: 92238n });
   });
 
@@ -231,7 +254,7 @@ describe("wallet writes when the wallet cannot estimate gas", () => {
     const recipient = Wallet.createRandom();
     const own = Wallet.createRandom();
     const fake = fakeContracts(10n ** 12n, ["approveTransfer", "transfer"]);
-    const created = await createConfidentialDeal({ signer, config, amountBaseUnits: "10000000000", expiresAt: 1900000000, contractFactory: fake.factory });
+    const created = await createConfidentialDeal({ noteKeyPrivateKey: NOTE_KEY, signer, config, amountBaseUnits: "10000000000", expiresAt: 1900000000, contractFactory: fake.factory });
     fake.calls.length = 0;
     await splitNote({
       signer, config, note: created.note, sendAmountBaseUnits: "6000000000", recipientAddress: recipient.address,
@@ -246,7 +269,7 @@ describe("wallet writes when the wallet cannot estimate gas", () => {
   it("withdrawNote retries the approval and the claim with their fixed gas limits", async () => {
     const signer = Wallet.createRandom();
     const fake = fakeContracts(10n ** 12n, ["approveTransfer", "claim"]);
-    const created = await createConfidentialDeal({ signer, config, amountBaseUnits: "7000000", expiresAt: 1900000000, contractFactory: fake.factory });
+    const created = await createConfidentialDeal({ noteKeyPrivateKey: NOTE_KEY, signer, config, amountBaseUnits: "7000000", expiresAt: 1900000000, contractFactory: fake.factory });
     fake.calls.length = 0;
     await withdrawNote({ signer, config, note: created.note, prover: vi.fn(async () => ({ proof: "0xclaimproof", publicInputs: [] })), contractFactory: fake.factory });
     expect(fake.calls.map((c) => c.name)).toEqual(["claimDigest", "approveTransfer", "approveTransfer", "claim", "claim"]);

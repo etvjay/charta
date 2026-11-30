@@ -50,6 +50,7 @@ export interface SessionInitial {
   signer?: Signer;
   address?: string;
   noteKey?: NoteKey;
+  notes?: Note[];
 }
 
 interface SessionProviderProps {
@@ -146,7 +147,7 @@ export function SessionProvider({
   const [known, setKnown] = useState<string[]>([]);
   const [walletChainId, setWalletChainId] = useState<number | null>(null);
   const [noteKey, setNoteKey] = useState<NoteKey | null>(initial?.noteKey ?? null);
-  const [notes, setNotes] = useState<Note[]>([]);
+  const [notes, setNotes] = useState<Note[]>(initial?.notes ?? []);
   const [claimScan, setClaimScan] = useState<ClaimScan | null>(null);
   const viewsRef = useRef(views);
   viewsRef.current = views;
@@ -266,7 +267,7 @@ export function SessionProvider({
       noteKey,
       createNoteKey,
       notes,
-      addNotes: (n) => setNotes((cur) => [...cur, ...n]),
+      addNotes: (n) => setNotes((cur) => [...cur, ...n.filter((x) => !cur.some((c) => c.salt === x.salt))]),
       removeNote: (old) => setNotes((cur) => cur.filter((x) => x.salt !== old.salt)),
       replaceNote: (old, next) => setNotes((cur) => cur.map((x) => (x.salt === old.salt ? next : x))),
       claimReader: () => makeClaimReader(chain),

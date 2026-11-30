@@ -2,6 +2,7 @@ import { Contract, isAddress, type Signer } from "ethers";
 import type { ChainConfig } from "../chain/vault";
 import { FALLBACK_GAS, gasArgs, officialFit, preflight, sendWithGasFallback } from "../chain/preflight";
 import { computeDealId, encryptNote, noteCommitment, noteNullifier, notesHash, randomDealSalt, randomFieldElement, type Note } from "./notes";
+import { creatorNoteSecrets } from "./recovery";
 import { proveClaim, proveJoinSplit, type ClaimInput, type JoinSplitInput } from "./prove";
 
 type ContractFactory = (address: string, abi: readonly string[], signer: Signer) => unknown;
@@ -55,15 +56,19 @@ export interface CreateConfidentialDealResult {
   txHashes: string[];
 }
 
-/** Funds a one-note deal with a Poseidon commitment, then lets the creator move that note. */
+/**
+ * Funds a one-note deal with a Poseidon commitment, then lets the creator move that note. The note's salt and secret
+ * come from the note key and the deal ID, so the creator can rebuild the note after a reload.
+ */
 export async function createConfidentialDeal({
   signer,
   config,
   amountBaseUnits,
   expiresAt,
+  noteKeyPrivateKey,
   onStep,
   contractFactory = defaultFactory,
-}: Common & { amountBaseUnits: string; expiresAt: number; onStep?: (s: Step) => void }): Promise<CreateConfidentialDealResult> {
+}: Common & { amountBaseUnits: string; expiresAt: number; noteKeyPrivateKey: string; onStep?: (s: Step) => void }): Promise<CreateConfidentialDealResult> {
   await preflight(signer, config, [{ address: config.token, label: "QUSDC token" }, { address: config.vault, label: "Charta vault" }]);
   if (!/^[1-9]\d*$/.test(amountBaseUnits)) throw new Error("The amount must be above zero.");
   const owner = await signer.getAddress();
@@ -75,8 +80,7 @@ export async function createConfidentialDeal({
     legIndex: 0,
     stealthAddress: owner,
     amountBaseUnits,
-    salt: randomFieldElement(),
-    secret: randomFieldElement(),
+    ...creatorNoteSecrets(noteKeyPrivateKey, dealId),
   };
   const commitment = noteCommitment(note);
   const token = contractFactory(config.token, TOKEN_ABI, signer) as TokenLike;

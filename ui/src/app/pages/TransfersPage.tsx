@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Copyable } from "../Copyable";
 import { formatQusdc } from "../format";
 import { useSession } from "../session";
@@ -6,6 +6,8 @@ import { toBaseUnits } from "../dealForm";
 import { decryptNote } from "../../transfers/notes";
 import { zkFilesAvailable } from "../../transfers/prove";
 import { refreshClaims, type ClaimRow } from "../../transfers/claims";
+import { assertStableSigning } from "../../transfers/noteKey";
+import { creatorDealsWithoutSecrets, recoverCreatorNotes } from "../../transfers/recovery";
 import type { IncomingNote } from "../../transfers/incoming";
 import type { Note } from "../../transfers/notes";
 import type { Step } from "../../transfers/chain";
@@ -100,11 +102,12 @@ export function TransfersPage() {
   async function scanForClaims() {
     if (!s.address || !s.noteKey) return;
     const key = scanKey;
+    const reader = s.claimReader();
     setScanning(true);
     setClaimError("");
     try {
       const out = await refreshClaims({
-        reader: s.claimReader(),
+        reader,
         chain: s.chain,
         wallet: s.address,
         noteKeyPrivateKey: s.noteKey.privateKey,
@@ -114,6 +117,9 @@ export function TransfersPage() {
       if (liveScanKey.current !== key) return;
       s.setClaimScan(out.scan);
       setClaimRows(out.rows);
+      // Rebuilds the creator's first notes from the key. A note already in the list is not added twice.
+      const recovered = await recoverCreatorNotes({ creator: s.address, noteKeyPrivateKey: s.noteKey.privateKey, funded: out.scan.funded, vault: reader });
+      if (liveScanKey.current === key) s.addNotes(recovered);
     } catch (err) {
       if (liveScanKey.current === key) setClaimError(err instanceof Error ? err.message : "Could not read the chain for notes.");
     } finally {
@@ -126,6 +132,15 @@ export function TransfersPage() {
     void scanForClaims();
   }, [scanKey]);
 
+  /** Deals made before the change. Their first note cannot be rebuilt from the key, so the page says so. */
+  const legacyDeals = useMemo(
+    () =>
+      s.address && s.noteKey && s.claimScan !== null && s.claimScan.chainId === s.chain.chainId
+        ? creatorDealsWithoutSecrets({ creator: s.address, noteKeyPrivateKey: s.noteKey.privateKey, funded: s.claimScan.funded })
+        : [],
+    [s.address, s.noteKey, s.claimScan, s.chain.chainId]
+  );
+
   const makeKey = () => run(async () => s.createNoteKey());
 
   const create = () =>
@@ -134,13 +149,16 @@ export function TransfersPage() {
       const d = Number(days);
       if (!units) throw new Error("The amount must be above zero, with at most 6 decimals.");
       if (!Number.isFinite(d) || d <= 0) throw new Error("Expiry must be a number of days above zero.");
+      if (!s.noteKey) throw new Error("Create your note key first.");
       setTxs([]);
       setHandoff(null);
+      await assertStableSigning(s.signer!);
       const out = await s.transferOps.createConfidentialDeal({
         signer: s.signer!,
         config: s.chain,
         amountBaseUnits: units,
         expiresAt: Math.floor(s.now() / 1000) + Math.round(d * 86400),
+        noteKeyPrivateKey: s.noteKey.privateKey,
         onStep: setStep,
       });
       s.addNotes([out.note]);
@@ -284,6 +302,11 @@ export function TransfersPage() {
       </div>
 
       <h2>3. Your notes</h2>
+      {legacyDeals.length > 0 && (
+        <p role="status" className="app-warn">
+          Deals made before this change cannot be recovered after a reload. Their balance returns through the refund after the deal expires.
+        </p>
+      )}
       {s.notes.length === 0 ? (
         <p className="app-empty">No notes yet. Funding a deal creates one. Notes live in this page only, so copy any you need to keep.</p>
       ) : (
