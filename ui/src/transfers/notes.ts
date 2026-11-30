@@ -21,6 +21,8 @@ export interface NotePayload {
   stealthAddress: string;
   amountBaseUnits: string;
   salt: string;
+  /** Spend secret. Whoever holds it can spend the note. */
+  secret: string;
 }
 
 const b32 = (n: bigint) => toBeHex(n, 32);
