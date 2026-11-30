@@ -2,10 +2,11 @@ import { Contract, SigningKey, type Log } from "ethers";
 import { withReadRetry, type ReadNetwork } from "../chain/readRpc";
 import type { ChainConfig } from "../chain/vault";
 import { scanVaultLogs, type BlockRange, type LogFilter } from "./discovery";
+import { fetchNoteIndex, noteIndexBaseUrl, type IndexCoverage, type IndexedNote, type NoteIndex } from "./indexClient";
 import { findIncomingNotes, type IncomingNote } from "./incoming";
 import { checkPublishedKey, type PublishedKeyCheck } from "./registry";
 import type { Note } from "./notes";
-import { VAULT_READ_ABI, decodeVaultLogs, type DecodedFunded, type DecodedGrant } from "./vaultRead";
+import { TOPIC, VAULT_READ_ABI, decodeVaultLogs, type DecodedFunded, type DecodedGrant } from "./vaultRead";
 
 export interface ClaimDeal {
   originator: string;
@@ -39,6 +40,8 @@ export interface ClaimReader {
   getMandate(dealId: string, actor: string): Promise<ClaimMandate>;
   /** What the registry shows for this wallet, against the note key it derives now. A failed read rejects. */
   publishedKeyCheck(wallet: string, derivedPublicKey: string): Promise<PublishedKeyCheck>;
+  /** The note index, from `fromBlock` on. Null when it cannot be read, and the scan then reads the chain. */
+  noteIndex(fromBlock: number): Promise<NoteIndex | null>;
 }
 
 /** What the page keeps between refreshes, in session state. A scan resumes after `scannedTo`. */
@@ -119,15 +122,35 @@ export async function refreshClaims({
   const fromBlock = prev.scannedTo === null ? chain.deployBlock : prev.scannedTo + 1;
   const ranges: BlockRange[] = [...prev.failedRanges, ...(fromBlock <= head ? [{ fromBlock, toBlock: head }] : [])];
 
+  // The index is read once per refresh, from the first block this refresh scans. Without one, the chain is read.
+  const index = ranges.length > 0 ? await reader.noteIndex(Math.min(...ranges.map((r) => r.fromBlock))) : null;
+  const coverage = index?.coverage ?? null;
+
   const logs: Log[] = [];
+  const indexed: IndexedNote[] = [];
   const failedRanges: BlockRange[] = [];
   for (const range of ranges) {
-    const out = await scanVaultLogs({ vault: chain.vault, getLogs: (filter) => reader.getLogs(filter), ...range });
-    logs.push(...out.logs);
-    failedRanges.push(...out.failedRanges);
+    if (index && coverage) {
+      const out = await readWithIndex({ reader, vault: chain.vault, range, coverage, indexNotes: index.notes });
+      if (out) {
+        logs.push(...out.logs);
+        indexed.push(...out.notes);
+      } else {
+        failedRanges.push(range);
+      }
+    } else {
+      const out = await scanVaultLogs({ vault: chain.vault, getLogs: (filter) => reader.getLogs(filter), ...range });
+      logs.push(...out.logs);
+      failedRanges.push(...out.failedRanges);
+    }
   }
   const decoded = decodeVaultLogs(logs);
-  const fresh = await findIncomingNotes({ wallet, noteKeyPrivateKey, events: decoded.notes, vault: reader });
+  const fresh = await findIncomingNotes({
+    wallet,
+    noteKeyPrivateKey,
+    events: uniqueByCommitment([...decoded.notes, ...indexed]),
+    vault: reader,
+  });
 
   const kept: IncomingNote[] = [];
   for (const known of prev.notes) {
@@ -161,6 +184,66 @@ export async function refreshClaims({
     },
     rows,
   };
+}
+
+/**
+ * The blocks in `range` that `coverage` does not reach. A coverage that misses the range leaves all of it.
+ */
+export function uncoveredBy(range: BlockRange, coverage: IndexCoverage | null): BlockRange[] {
+  if (!coverage || coverage.through < range.fromBlock || coverage.from > range.toBlock) return [range];
+  const gaps: BlockRange[] = [];
+  if (coverage.from > range.fromBlock) gaps.push({ fromBlock: range.fromBlock, toBlock: coverage.from - 1 });
+  if (coverage.through < range.toBlock) gaps.push({ fromBlock: coverage.through + 1, toBlock: range.toBlock });
+  return gaps;
+}
+
+/**
+ * Reads one range when the index covers part of it. Deal and grant events come from the chain for the whole range.
+ * Note events come from the index inside its coverage and from the chain outside it. A failed read anywhere in the
+ * range returns null, so the next refresh reads the whole range again and adds each event once.
+ */
+async function readWithIndex({
+  reader,
+  vault,
+  range,
+  coverage,
+  indexNotes,
+}: {
+  reader: ClaimReader;
+  vault: string;
+  range: BlockRange;
+  coverage: IndexCoverage;
+  indexNotes: IndexedNote[];
+}): Promise<{ logs: Log[]; notes: IndexedNote[] } | null> {
+  const getLogs = (filter: LogFilter) => reader.getLogs(filter);
+  const deals = await scanVaultLogs({ vault, getLogs, eventTopics: [TOPIC.DealFunded, TOPIC.MandateGranted], ...range });
+  const logs = [...deals.logs];
+  let failed = deals.failedRanges.length > 0;
+  for (const gap of uncoveredBy(range, coverage)) {
+    const out = await scanVaultLogs({ vault, getLogs, eventTopics: [TOPIC.EncryptedNoteCreated], ...gap });
+    logs.push(...out.logs);
+    failed ||= out.failedRanges.length > 0;
+  }
+  if (failed) return null;
+  const notes = indexNotes.filter(
+    (n) =>
+      n.blockNumber >= range.fromBlock &&
+      n.blockNumber <= range.toBlock &&
+      n.blockNumber >= coverage.from &&
+      n.blockNumber <= coverage.through
+  );
+  return { logs, notes };
+}
+
+/** Keeps the first event for each commitment, so a note that the index and the chain both hold counts once. */
+function uniqueByCommitment<T extends { commitment: string }>(events: T[]): T[] {
+  const seen = new Set<string>();
+  return events.filter((event) => {
+    const key = event.commitment.toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 /** The chain reads a claim scan makes on QIE, through the read endpoints with retry. */
@@ -199,6 +282,16 @@ export function vaultClaimReader(chain: Pick<ChainConfig, "chainId" | "vault" | 
       const registry = chain.noteKeyRegistry;
       if (!registry) throw new Error("This network has no note key registry yet.");
       return withReadRetry(network, (provider) => checkPublishedKey({ provider, registry, wallet, derivedPublicKey }));
+    },
+    noteIndex: async (fromBlock) => {
+      const baseUrl = noteIndexBaseUrl(chain.chainId);
+      if (!baseUrl) return null;
+      try {
+        return await fetchNoteIndex({ baseUrl, fromBlock });
+      } catch {
+        // The chain is the authority. A failed index read makes the scan slower, and never wrong.
+        return null;
+      }
     },
   };
 }

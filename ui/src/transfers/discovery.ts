@@ -25,9 +25,12 @@ export function chunkRanges(fromBlock: number, toBlock: number, size = SCAN_CHUN
   return ranges;
 }
 
+/** The vault's three event kinds, by topic 0. A scan reads all three unless it is given fewer. */
+const ALL_EVENT_TOPICS = [TOPIC.DealFunded, TOPIC.MandateGranted, TOPIC.EncryptedNoteCreated];
+
 /**
- * Reads the vault's three event kinds with one request per chunk. A chunk that still fails after `attempts`
- * is reported in failedRanges, so the caller can show the gap. The other chunks still return their logs.
+ * Reads the vault's event kinds (all three by default) with one request per chunk. A chunk that still fails after
+ * `attempts` is reported in failedRanges, so the caller can show the gap. The other chunks still return their logs.
  */
 export async function scanVaultLogs(input: {
   vault: string;
@@ -36,9 +39,11 @@ export async function scanVaultLogs(input: {
   getLogs: (filter: LogFilter) => Promise<Log[]>;
   attempts?: number;
   onProgress?: (done: number, total: number) => void;
+  /** Topic 0 values to read, ORed together. */
+  eventTopics?: string[];
 }): Promise<{ logs: Log[]; failedRanges: BlockRange[] }> {
-  const { vault, getLogs, attempts = 3, onProgress } = input;
-  const topics = [[TOPIC.DealFunded, TOPIC.MandateGranted, TOPIC.EncryptedNoteCreated]];
+  const { vault, getLogs, attempts = 3, onProgress, eventTopics = ALL_EVENT_TOPICS } = input;
+  const topics = [eventTopics];
   const ranges = chunkRanges(input.fromBlock, input.toBlock);
   const logs: Log[] = [];
   const failedRanges: BlockRange[] = [];

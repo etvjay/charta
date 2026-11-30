@@ -103,6 +103,15 @@ describe("decodeVaultLogs", () => {
 });
 
 describe("scanVaultLogs", () => {
+  it("asks only for the topics it is given", async () => {
+    const calls: LogFilter[] = [];
+    const getLogs = async (filter: LogFilter) => {
+      calls.push(filter);
+      return [];
+    };
+    await scanVaultLogs({ vault: VAULT, fromBlock: 0, toBlock: 9_999, getLogs, eventTopics: [TOPIC.EncryptedNoteCreated] });
+    expect(calls.map((f) => f.topics)).toEqual([[[TOPIC.EncryptedNoteCreated]]]);
+  });
   it("sends one request per chunk, with the three event topics ORed in topic 0", async () => {
     const { getLogs } = fakeGetLogs([]);
     await scanVaultLogs({ vault: VAULT, fromBlock: 0, toBlock: 24_999, getLogs });

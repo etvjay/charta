@@ -1,6 +1,7 @@
 import { vi } from "vitest";
 import { Interface, SigningKey, Wallet, type Log } from "ethers";
 import type { ClaimDeal, ClaimMandate, ClaimReader } from "../transfers/claims";
+import type { NoteIndex } from "../transfers/indexClient";
 import { encryptNote, noteCommitment, type NotePayload } from "../transfers/notes";
 import { VAULT_READ_ABI } from "../transfers/vaultRead";
 import { comparePublishedKey, type PublishedKeyCheck } from "../transfers/registry";
@@ -52,20 +53,27 @@ export interface FakeVault {
   keyCheckFails?: boolean;
   /** Each derived key the page checked against the registry, in order. */
   checkedKeys?: string[];
+  /** What the note index returns. Unset or null: no index, so every block is read from the chain. */
+  index?: NoteIndex | null;
 }
 
 /** A vault stand-in. Tests change the state between refreshes to move the head, notes, and grants. */
 export function fakeClaimReader(init: FakeVault) {
   const state = init;
-  const getLogs = vi.fn(async (filter: { fromBlock: number; toBlock: number }) => {
+  const getLogs = vi.fn(async (filter: { fromBlock: number; toBlock: number; topics?: unknown[] }) => {
     if (state.failFrom.has(filter.fromBlock)) throw new Error("rpc unavailable");
-    return state.logs.filter((log) => log.blockNumber >= filter.fromBlock && log.blockNumber <= filter.toBlock);
+    // A scan asks for its topics as a list in topic 0. An absent list matches every log.
+    const wanted = Array.isArray(filter.topics?.[0]) ? (filter.topics?.[0] as string[]) : undefined;
+    return state.logs.filter(
+      (log) => log.blockNumber >= filter.fromBlock && log.blockNumber <= filter.toBlock && (!wanted || wanted.includes(log.topics[0]))
+    );
   });
   const reader: ClaimReader = {
     head: async () => state.head,
     getLogs,
     isCommitmentActive: async (_dealId, commitment) => state.active.has(commitment),
     isNullifierSpent: async (nullifier) => state.spent.has(nullifier),
+    noteIndex: async () => state.index ?? null,
     getDeal: async (): Promise<ClaimDeal> => ({
       originator: WALLET,
       remainingBalance: 50_000_000n,
