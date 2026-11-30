@@ -1,4 +1,7 @@
 import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import {
@@ -26,7 +29,7 @@ const VAULT_ADDR = process.env.CHARTA_VAULT_ADDRESS;
 if (!MOCK_QUSDC_ADDR || !VAULT_ADDR) {
   throw new Error("Set CHARTA_QUSDC_ADDRESS and CHARTA_VAULT_ADDRESS to the current Testnet 1983 deployment");
 }
-const CIRCUITS_BUILD = "/home/ubuntu/qie/circuits/build";
+const CIRCUITS_BUILD = fileURLToPath(new URL("../circuits/build", import.meta.url));
 
 const ERC20_ABI = [
   "function mint(address to, uint256 amount) external",
@@ -85,8 +88,8 @@ async function provePlonk(name, input) {
 
 async function main() {
   const provider = new JsonRpcProvider(TESTNET_RPC, 1983);
-  const keystoreJson = readFileSync("/home/ubuntu/.foundry/keystores/qie-deployer", "utf8");
-  const keystorePass = readFileSync("/home/ubuntu/.foundry/.qie-deployer-pass", "utf8").trim();
+  const keystoreJson = readFileSync(join(homedir(), ".foundry", "keystores", "qie-deployer"), "utf8");
+  const keystorePass = readFileSync(join(homedir(), ".foundry", ".qie-deployer-pass"), "utf8").trim();
   const origRaw = Wallet.fromEncryptedJsonSync(keystoreJson, keystorePass).connect(provider);
   const orig = new NonceManager(origRaw);
   const supRaw = Wallet.createRandom().connect(provider);

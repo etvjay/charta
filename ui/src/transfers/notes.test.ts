@@ -4,7 +4,7 @@ import { Wallet } from "ethers";
 import { createRequire } from "node:module";
 import { computeDealId, decryptNote, encryptNote, noteCommitment, noteNullifier, notesHash } from "./notes";
 
-const require = createRequire("/home/ubuntu/qie/api/package.json");
+const require = createRequire(new URL("../../../api/package.json", import.meta.url));
 const payload = { dealId: "0x" + "12".repeat(31), legIndex: 0, stealthAddress: "0x" + "11".repeat(20), amountBaseUnits: "6000000000", salt: "222333444555" };
 
 describe("note crypto", () => {

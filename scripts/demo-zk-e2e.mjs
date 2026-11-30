@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import {
@@ -20,8 +21,8 @@ const ANVIL_RPC = `http://127.0.0.1:${ANVIL_PORT}`;
 // Standard public Anvil test keys (local only, never use on mainnet)
 const PK_ORIG = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
 const PK_SUP = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d";
-const CONTRACTS_OUT = "/home/ubuntu/qie/contracts/out";
-const CIRCUITS_BUILD = "/home/ubuntu/qie/circuits/build";
+const CONTRACTS_OUT = fileURLToPath(new URL("../contracts/out", import.meta.url));
+const CIRCUITS_BUILD = fileURLToPath(new URL("../circuits/build", import.meta.url));
 
 async function waitForRpc(provider) {
   for (let i = 0; i < 30; i++) {

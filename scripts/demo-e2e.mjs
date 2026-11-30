@@ -1,4 +1,5 @@
 import { spawn, execSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { Wallet, NonceManager, JsonRpcProvider, Contract, randomBytes, hexlify } from "ethers";
@@ -73,11 +74,11 @@ async function main() {
     console.log("2. Broadcasting DeployQIE.s.sol to local Anvil...");
     execSync(
       `forge script script/DeployQIE.s.sol:DeployQIE --rpc-url ${ANVIL_RPC} --private-key ${PK_ORIG} --broadcast`,
-      { cwd: "/home/ubuntu/qie/contracts", stdio: "pipe" }
+      { cwd: fileURLToPath(new URL("../contracts", import.meta.url)), stdio: "pipe" }
     );
 
     const broadcast = JSON.parse(
-      readFileSync("/home/ubuntu/qie/contracts/broadcast/DeployQIE.s.sol/1983/run-latest.json", "utf8")
+      readFileSync(new URL("../contracts/broadcast/DeployQIE.s.sol/1983/run-latest.json", import.meta.url), "utf8")
     );
     // DeployQIE creates several contracts. Look them up by name, not by position.
     const createdByName = (name) => {

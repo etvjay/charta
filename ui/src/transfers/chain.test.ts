@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fileURLToPath } from "node:url";
 import { Wallet } from "ethers";
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -9,8 +10,8 @@ import { decryptNote, noteCommitment } from "./notes";
 import type { ClaimInput, JoinSplitInput } from "./prove";
 
 const config = { chainId: 1983, vault: "0x" + "aa".repeat(20), token: "0x" + "bb".repeat(20) };
-const CLAIM_WASM = "/home/ubuntu/qie/circuits/build/deal_claim_js/deal_claim.wasm";
-const WASM = "/home/ubuntu/qie/circuits/build/joinsplit_js/joinsplit.wasm";
+const CLAIM_WASM = fileURLToPath(new URL("../../../circuits/build/deal_claim_js/deal_claim.wasm", import.meta.url));
+const WASM = fileURLToPath(new URL("../../../circuits/build/joinsplit_js/joinsplit.wasm", import.meta.url));
 beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, error: { code: -32000, message: "unavailable" } }))));
 });
@@ -111,7 +112,7 @@ describe("splitNote", () => {
     expect((await decryptNote(own.privateKey, enc1)).amountBaseUnits).toBe("4000000000");
 
     if (existsSync(WASM)) {
-      const snarkjs = createRequire("/home/ubuntu/qie/circuits/package.json")("snarkjs");
+      const snarkjs = createRequire(new URL("../../../circuits/package.json", import.meta.url))("snarkjs");
       const wtns = { type: "mem" };
       await snarkjs.wtns.calculate(seen, WASM, wtns);
     }
@@ -159,7 +160,7 @@ describe("withdrawNote", () => {
     expect(out.txHash).toBe("0xclaim");
 
     if (existsSync(CLAIM_WASM)) {
-      const snarkjs = createRequire("/home/ubuntu/qie/circuits/package.json")("snarkjs");
+      const snarkjs = createRequire(new URL("../../../circuits/package.json", import.meta.url))("snarkjs");
       await snarkjs.wtns.calculate(seen, CLAIM_WASM, { type: "mem" });
     }
   }, 60000);

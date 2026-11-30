@@ -1,4 +1,6 @@
 import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { Contract, JsonRpcProvider, Wallet, computeAddress } from "ethers";
 import { buildApp } from "../src/app.js";
 import { EvmRelayerAdapter, pollVaultEvents } from "../src/adapters/evmRelayerAdapter.js";
@@ -21,8 +23,8 @@ function requireEnv(name: string): string {
 }
 const VAULT_ADDRESS = requireEnv("CHARTA_VAULT_ADDRESS");
 const MOCK_QUSDC_ADDRESS = requireEnv("CHARTA_QUSDC_ADDRESS");
-const KEYSTORE_PATH = "/home/ubuntu/.foundry/keystores/qie-deployer";
-const PASS_PATH = "/home/ubuntu/.foundry/.qie-deployer-pass";
+const KEYSTORE_PATH = join(homedir(), ".foundry", "keystores", "qie-deployer");
+const PASS_PATH = join(homedir(), ".foundry", ".qie-deployer-pass");
 
 const MOCK_QUSDC_ABI = [
   "function balanceOf(address) view returns (uint256)",
