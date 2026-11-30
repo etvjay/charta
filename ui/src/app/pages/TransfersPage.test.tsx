@@ -286,6 +286,8 @@ describe("TransfersPage: the published note key and claims", () => {
   const NO_KEY_PUBLISHED = "No note key is published for this wallet yet. Publish it so senders can find you.";
   const REGISTRY_UNREADABLE = "Could not read the note key registry. Try again.";
   const OTHER_KEY = new SigningKey("0x" + "23".repeat(32)).compressedPublicKey;
+  const REPUBLISH_WARNING =
+    "This wallet already publishes a different note key. Notes sent to the old key stay unreadable after you publish the new one.";
 
   /** A note sent to this wallet that is still live on its deal. */
   async function liveNote(over: Partial<FakeVault> = {}) {
@@ -332,6 +334,30 @@ describe("TransfersPage: the published note key and claims", () => {
     await user.click(await screen.findByRole("button", { name: "Publish note key" }));
     expect(await screen.findByText("Published. Senders can now find this wallet with your note key.")).toBeInTheDocument();
     await waitFor(() => expect(vault.checkedKeys).toHaveLength(2));
+  });
+
+  it("asks for a confirm before it republishes a different key, and warns that old notes stay unreadable", async () => {
+    const ops = makeOps();
+    renderPage(await liveNote({ publishedKey: OTHER_KEY }), ops);
+    await screen.findByText(KEY_DIFFERS);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Publish note key" }));
+    expect(await screen.findByText(REPUBLISH_WARNING)).toBeInTheDocument();
+    expect(ops.publishNoteKey).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Publish new key" }));
+    expect(await screen.findByText("Published. Senders can now find this wallet with your note key.")).toBeInTheDocument();
+    expect(ops.publishNoteKey).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the published key when the republish is cancelled", async () => {
+    const ops = makeOps();
+    renderPage(await liveNote({ publishedKey: OTHER_KEY }), ops);
+    await screen.findByText(KEY_DIFFERS);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Publish note key" }));
+    await user.click(await screen.findByRole("button", { name: "Keep current key" }));
+    expect(screen.queryByText(REPUBLISH_WARNING)).toBeNull();
+    expect(ops.publishNoteKey).not.toHaveBeenCalled();
   });
 
   it("checks again on Refresh, so a registry that could not be read can be retried", async () => {

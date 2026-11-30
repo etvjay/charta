@@ -70,6 +70,8 @@ const NOT_PUBLISHED = "No wallet is published for this key. Ask the recipient to
 const REGISTRY_UNREADABLE = "Could not read the note key registry. Try again.";
 const KEY_DIFFERS = "Your published note key differs from the key this wallet derives now. Claims are blocked for notes sent to the published key.";
 const NO_KEY_PUBLISHED = "No note key is published for this wallet yet. Publish it so senders can find you.";
+const REPUBLISH_WARNING =
+  "This wallet already publishes a different note key. Notes sent to the old key stay unreadable after you publish the new one.";
 
 function NoteCard({
   note,
@@ -193,6 +195,8 @@ export function TransfersPage() {
   const [published, setPublished] = useState<string | null>(null);
   /** The registry check for the wallet, note key and chain it was made for. */
   const [keyCheck, setKeyCheck] = useState<{ key: string; check: PublishedKeyCheck | { state: "unknown" } } | null>(null);
+  /** Set when the wallet asks to publish over a different published key. That publish waits for a confirm. */
+  const [confirmRepublish, setConfirmRepublish] = useState(false);
   const [checkRound, setCheckRound] = useState(0);
   const busy = step !== null;
   const registry = Boolean(s.chain.noteKeyRegistry);
@@ -505,10 +509,36 @@ export function TransfersPage() {
       )}
       {s.address && s.noteKey && (
         <div className="app-row">
-          <button type="button" className="btn btn-outline" disabled={busy || !s.signer || !s.chain.noteKeyRegistry} onClick={publish}>
+          <button
+            type="button"
+            className="btn btn-outline"
+            disabled={busy || !s.signer || !s.chain.noteKeyRegistry}
+            onClick={keyNow?.state === "different" ? () => setConfirmRepublish(true) : publish}
+          >
             Publish note key
           </button>
           <span className="app-note">{publishNote}</span>
+        </div>
+      )}
+      {s.address && s.noteKey && confirmRepublish && keyNow?.state === "different" && (
+        <div className="app-row">
+          <span role="status" className="app-warn">
+            {REPUBLISH_WARNING}
+          </span>
+          <button
+            type="button"
+            className="btn btn-dark"
+            disabled={busy || !s.signer}
+            onClick={() => {
+              setConfirmRepublish(false);
+              publish();
+            }}
+          >
+            Publish new key
+          </button>
+          <button type="button" className="btn btn-outline" onClick={() => setConfirmRepublish(false)}>
+            Keep current key
+          </button>
         </div>
       )}
 
