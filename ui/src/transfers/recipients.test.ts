@@ -6,6 +6,8 @@ import {
   SEND_REASONS,
   checkSend,
   grantRecipientMandate,
+  liveRecipients,
+  liveRecipientsWithRevoke,
   recipientMandateCap,
   recordSend,
   resetSendRecords,
@@ -236,6 +238,41 @@ describe("grantRecipientMandate", () => {
   });
 });
 
+describe("liveRecipients", () => {
+  it("lists the wallets other than the creator whose mandate is live", async () => {
+    const live = recipients(2);
+    const dead = recipients(1, () => mandate({ revoked: true }), 0x3000);
+    const grants = [{ actor: CREATOR }, ...live.grants, ...dead.grants];
+    const table = { [CREATOR]: mandate(), ...live.table, ...dead.table };
+    const out = await liveRecipients({ creator: CREATOR, grants, mandateOf: async (a) => table[a.toLowerCase()] ?? NO_MANDATE, nowSeconds: NOW, legIndex: 0 });
+    expect(out).toEqual(live.actors);
+  });
+});
+
+describe("liveRecipientsWithRevoke", () => {
+  it("offers Revoke only where every note sent to the wallet is claimed", async () => {
+    resetSendRecords();
+    const { actors, table, grants } = recipients(3);
+    const [claimed, open, unsent] = actors;
+    recordSend(DEAL_ID, claimed, "0xc1");
+    recordSend(DEAL_ID, open, "0xc2");
+    const active = new Set(["0xc2"]);
+    const out = await liveRecipientsWithRevoke({
+      dealId: DEAL_ID,
+      creator: CREATOR,
+      grants: [{ actor: CREATOR }, ...grants],
+      mandateOf: async (a) => table[a.toLowerCase()] ?? NO_MANDATE,
+      isCommitmentActive: async (_dealId, commitment) => active.has(commitment),
+      nowSeconds: NOW,
+      legIndex: 0,
+    });
+    expect(out).toEqual([
+      { wallet: claimed, revocable: true },
+      { wallet: open, revocable: false },
+      { wallet: unsent, revocable: false },
+    ]);
+  });
+});
 describe("revokeRecipientMandate", () => {
   it("sends one revoke for the wallet", async () => {
     const fake = fakeVault();

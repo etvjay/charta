@@ -42,6 +42,54 @@ export function recipientMandateCap(spentAmount: bigint, remainingBalance: bigin
   return spentAmount + remainingBalance;
 }
 
+/** The wallets other than the creator whose mandate is live now, each listed once in lowercase. */
+export async function liveRecipients({
+  creator,
+  grants,
+  mandateOf,
+  nowSeconds,
+  legIndex,
+}: {
+  creator: string;
+  /** MandateGranted events for one deal. Only the actors are used. */
+  grants: Array<{ actor: string }>;
+  mandateOf: (actor: string) => Promise<ClaimMandate>;
+  nowSeconds: number;
+  legIndex: number;
+}): Promise<string[]> {
+  const actors = [...new Set(grants.map((g) => g.actor.toLowerCase()))].filter((a) => !sameAddress(a, creator));
+  const live = await Promise.all(actors.map(async (actor) => isLive(await mandateOf(actor), nowSeconds, legIndex)));
+  return actors.filter((_, i) => live[i]);
+}
+
+/** A live recipient, and whether the creator may revoke it now. */
+export interface LiveRecipient {
+  wallet: string;
+  revocable: boolean;
+}
+
+/** The live recipients on a deal, each with whether Revoke is offered for it. */
+export async function liveRecipientsWithRevoke({
+  dealId,
+  creator,
+  grants,
+  mandateOf,
+  isCommitmentActive,
+  nowSeconds,
+  legIndex,
+}: {
+  dealId: string;
+  creator: string;
+  grants: Array<{ actor: string }>;
+  mandateOf: (actor: string) => Promise<ClaimMandate>;
+  isCommitmentActive: (dealId: string, commitment: string) => Promise<boolean>;
+  nowSeconds: number;
+  legIndex: number;
+}): Promise<LiveRecipient[]> {
+  const wallets = await liveRecipients({ creator, grants, mandateOf, nowSeconds, legIndex });
+  return Promise.all(wallets.map(async (wallet) => ({ wallet, revocable: await revocable({ dealId, wallet, isCommitmentActive }) })));
+}
+
 export interface SendCheckInput {
   creator: string;
   dealId: string;
@@ -67,9 +115,8 @@ export async function checkSend({ creator, wallet, deal, grants, mandateOf, nowS
   // The creator's own wallet takes no recipient slot, so a send to it is never refused by the limit.
   if (sameAddress(wallet, creator)) return { ok: true, alreadyLive: false };
 
-  const actors = [...new Set(grants.map((g) => g.actor.toLowerCase()))].filter((a) => !sameAddress(a, creator));
-  const live = await Promise.all(actors.map(async (actor) => isLive(await mandateOf(actor), nowSeconds, legIndex)));
-  if (live.filter(Boolean).length >= MAX_LIVE_RECIPIENTS) return { ok: false, reason: SEND_REASONS.limit };
+  const live = await liveRecipients({ creator, grants, mandateOf, nowSeconds, legIndex });
+  if (live.length >= MAX_LIVE_RECIPIENTS) return { ok: false, reason: SEND_REASONS.limit };
   return { ok: true, alreadyLive: false };
 }
 

@@ -3,30 +3,63 @@ import { Copyable } from "../Copyable";
 import { formatQusdc } from "../format";
 import { useSession } from "../session";
 import { toBaseUnits } from "../dealForm";
-import { decryptNote } from "../../transfers/notes";
+import { formatCard, parseCard } from "../../transfers/card";
+import { decryptNote, noteCommitment, type Note } from "../../transfers/notes";
 import { zkFilesAvailable } from "../../transfers/prove";
-import { refreshClaims, type ClaimRow } from "../../transfers/claims";
+import { refreshClaims, type ClaimRow, type ClaimScan } from "../../transfers/claims";
 import { assertStableSigning } from "../../transfers/noteKey";
 import { creatorDealsWithoutSecrets, recoverCreatorNotes } from "../../transfers/recovery";
+import { MAX_LIVE_RECIPIENTS, SEND_REASONS, checkSend, liveRecipientsWithRevoke, recordSend, sendRecords, type LiveRecipient } from "../../transfers/recipients";
 import type { IncomingNote } from "../../transfers/incoming";
-import type { Note } from "../../transfers/notes";
 import type { Step } from "../../transfers/chain";
 import { ClaimList } from "./ClaimList";
 
 const STEP_TEXT: Record<Step, string> = {
   approve: "Approve QUSDC in your wallet",
   create: "Fund the deal in your wallet",
-  mandate: "Grant yourself the right to move the note, in your wallet",
+  mandate: "Grant the right to move the note, in your wallet",
   encrypt: "Encrypting the new notes",
   "approve-transfer": "Approve this transfer in your wallet",
   prove: "Making the proof in this page. This takes about half a minute.",
   send: "Send the transfer in your wallet",
 };
 
-function NoteCard({ note, onSplit, onWithdraw, busy }: { note: Note; onSplit: (n: Note, amount: string, to: string, key: string) => void; onWithdraw: (n: Note) => void; busy: boolean }) {
+/** A recipient card, once it has been read. */
+interface Card {
+  wallet: string;
+  publicKey: string;
+}
+
+/** The card in the field, or the reason it is not one. An empty field has neither. */
+function readCardField(text: string): { card: Card | null; error: string } {
+  if (!text.trim()) return { card: null, error: "" };
+  try {
+    return { card: parseCard(text), error: "" };
+  } catch (err) {
+    return { card: null, error: err instanceof Error ? err.message : "That is not a Charta card." };
+  }
+}
+
+/** The MandateGranted events for one deal, from the last scan on this chain. */
+function grantsOf(scan: ClaimScan | null, chainId: number, dealId: string): Array<{ actor: string }> {
+  if (!scan || scan.chainId !== chainId) return [];
+  return scan.grants.filter((g) => g.dealId.toLowerCase() === dealId.toLowerCase());
+}
+
+function NoteCard({
+  note,
+  onSend,
+  onWithdraw,
+  busy,
+}: {
+  note: Note;
+  onSend: (note: Note, amount: string, card: Card) => void;
+  onWithdraw: (note: Note) => void;
+  busy: boolean;
+}) {
   const [amount, setAmount] = useState("");
-  const [to, setTo] = useState("");
-  const [key, setKey] = useState("");
+  const [cardText, setCardText] = useState("");
+  const { card, error: cardError } = useMemo(() => readCardField(cardText), [cardText]);
   return (
     <li className="app-action">
       <p>
@@ -37,19 +70,33 @@ function NoteCard({ note, onSplit, onWithdraw, busy }: { note: Note; onSplit: (n
         <input value={amount} inputMode="decimal" onChange={(e) => setAmount(e.target.value)} />
       </label>
       <label>
-        Recipient wallet
-        <input value={to} onChange={(e) => setTo(e.target.value.trim())} autoComplete="off" placeholder="0x…" />
+        Recipient card
+        <input
+          value={cardText}
+          onChange={(e) => setCardText(e.target.value)}
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="charta-card-v1:0x…:0x…"
+        />
       </label>
-      <label>
-        Recipient note key
-        <input value={key} onChange={(e) => setKey(e.target.value.trim())} autoComplete="off" placeholder="Their public note key, 0x02… or 0x03…" />
-      </label>
-      <button type="button" className="btn btn-dark" disabled={busy} onClick={() => onSplit(note, amount, to, key)}>
-        Split and send
-      </button>
+      {cardError && (
+        <p role="alert" className="app-error">
+          {cardError}
+        </p>
+      )}
+      {card && (
+        <div className="app-row">
+          <p className="app-note">
+            Send to <Copyable value={card.wallet} label="recipient wallet" full />, from the card. The chain has not checked this wallet.
+          </p>
+          <button type="button" className="btn btn-dark" disabled={busy} onClick={() => onSend(note, amount, card)}>
+            Confirm and send
+          </button>
+        </div>
+      )}
       <p className="app-note">
-        Or pay the whole note out as tokens to <Copyable value={note.stealthAddress} label="note address" />. The amount and the address become public. The wallet that
-        created the deal needs a mandate for at least this amount.
+        Or pay the whole note out as tokens to <Copyable value={note.stealthAddress} label="note address" />. The amount and the address become
+        public. The wallet that created the deal needs a mandate for at least this amount.
       </p>
       <button type="button" className="btn btn-outline" disabled={busy} onClick={() => onWithdraw(note)}>
         Withdraw to tokens
@@ -65,13 +112,13 @@ export function TransfersPage() {
   const [step, setStep] = useState<Step | null>(null);
   const [error, setError] = useState("");
   const [txs, setTxs] = useState<string[]>([]);
-  const [handoff, setHandoff] = useState<Note | null>(null);
   const [zkReady, setZkReady] = useState<boolean | null>(null);
   const [cipher, setCipher] = useState("");
   const [readOut, setReadOut] = useState("");
   const [claimRows, setClaimRows] = useState<ClaimRow[] | null>(null);
   const [scanning, setScanning] = useState(false);
   const [claimError, setClaimError] = useState("");
+  const [recipientView, setRecipientView] = useState<{ dealId: string; legIndex: number; rows: LiveRecipient[] } | null>(null);
   const busy = step !== null;
 
   useEffect(() => {
@@ -141,6 +188,24 @@ export function TransfersPage() {
     [s.address, s.noteKey, s.claimScan, s.chain.chainId]
   );
 
+  /** This wallet's own notes, by commitment. The scan finds them too, so Notes for you leaves them out. */
+  const ownCommitments = useMemo(() => new Set(s.notes.map((n) => noteCommitment(n))), [s.notes]);
+  const notesForYou = claimRows?.filter((row) => !ownCommitments.has(row.note.commitment)) ?? null;
+
+  /** The live recipients on a deal, each with whether Revoke is offered for it. */
+  async function loadRecipients(creator: string, dealId: string, legIndex: number, grants: Array<{ actor: string }>): Promise<LiveRecipient[]> {
+    const reader = s.claimReader();
+    return liveRecipientsWithRevoke({
+      dealId,
+      creator,
+      grants,
+      mandateOf: (actor) => reader.getMandate(dealId, actor),
+      isCommitmentActive: (id, commitment) => reader.isCommitmentActive(id, commitment),
+      nowSeconds: Math.floor(s.now() / 1000),
+      legIndex,
+    });
+  }
+
   const makeKey = () => run(async () => s.createNoteKey());
 
   const create = () =>
@@ -151,7 +216,6 @@ export function TransfersPage() {
       if (!Number.isFinite(d) || d <= 0) throw new Error("Expiry must be a number of days above zero.");
       if (!s.noteKey) throw new Error("Create your note key first.");
       setTxs([]);
-      setHandoff(null);
       await assertStableSigning(s.signer!);
       const out = await s.transferOps.createConfidentialDeal({
         signer: s.signer!,
@@ -165,31 +229,78 @@ export function TransfersPage() {
       setTxs(out.txHashes);
     });
 
-  const split = (note: Note, amt: string, to: string, recipientKey: string) =>
+  /**
+   * Sends part of a note to a recipient card. The chain is read first, so the recipient count includes grants made since
+   * the last scan. The mandate is granted before the split, so the recipient can claim the note the split makes.
+   */
+  const sendToCard = (note: Note, amt: string, card: Card) =>
     run(async () => {
       const units = toBaseUnits(amt);
       if (!units) throw new Error("The amount to send must be above zero, with at most 6 decimals.");
-      if (!s.noteKey) throw new Error("Create your note key first.");
+      const creator = s.address;
+      const signer = s.signer;
+      const noteKey = s.noteKey;
+      if (!creator || !signer) throw new Error("Connect your wallet first.");
+      if (!noteKey) throw new Error("Create your note key first.");
+      if (scanning) throw new Error("Wait for the chain check to finish, then send.");
       setTxs([]);
+      const reader = s.claimReader();
+      const nowSeconds = Math.floor(s.now() / 1000);
+      const fresh = await refreshClaims({ reader, chain: s.chain, wallet: creator, noteKeyPrivateKey: noteKey.privateKey, nowSeconds, scan: s.claimScan });
+      s.setClaimScan(fresh.scan);
+      const grants = grantsOf(fresh.scan, s.chain.chainId, note.dealId);
+      const deal = await reader.getDeal(note.dealId);
+      const mandateOf = (actor: string) => reader.getMandate(note.dealId, actor);
+      const check = await checkSend({ creator, dealId: note.dealId, wallet: card.wallet, deal, grants, mandateOf, nowSeconds, legIndex: note.legIndex });
+      if (!check.ok) {
+        if (check.reason === SEND_REASONS.limit) {
+          setRecipientView({ dealId: note.dealId, legIndex: note.legIndex, rows: await loadRecipients(creator, note.dealId, note.legIndex, grants) });
+        }
+        throw new Error(check.reason);
+      }
+      setStep("mandate");
+      const mandate = await mandateOf(card.wallet);
+      await s.transferOps.grantRecipientMandate({
+        signer,
+        config: s.chain,
+        dealId: note.dealId,
+        legIndex: note.legIndex,
+        wallet: card.wallet,
+        deal,
+        mandate,
+        expiresAt: deal.expiresAt,
+      });
       const out = await s.transferOps.splitNote({
-        signer: s.signer!,
+        signer,
         config: s.chain,
         note,
         sendAmountBaseUnits: units,
-        recipientAddress: to,
-        recipientNoteKey: recipientKey,
-        ownNoteKey: s.noteKey.publicKey,
+        recipientAddress: card.wallet,
+        recipientNoteKey: card.publicKey,
+        ownNoteKey: noteKey.publicKey,
         onStep: setStep,
       });
       s.replaceNote(note, out.change);
-      setHandoff(out.sent);
+      recordSend(note.dealId, card.wallet, noteCommitment(out.sent));
       setTxs([out.approveTxHash, out.txHash]);
+    });
+
+  /** Ends one recipient's right to claim on this deal, then shows who is still live. */
+  const revokeRecipient = (dealId: string, legIndex: number, wallet: string) =>
+    run(async () => {
+      const creator = s.address;
+      const signer = s.signer;
+      if (!creator || !signer) throw new Error("Connect your wallet first.");
+      setTxs([]);
+      const out = await s.transferOps.revokeRecipientMandate({ signer, config: s.chain, dealId, wallet });
+      setTxs([out.txHash]);
+      const rows = await loadRecipients(creator, dealId, legIndex, grantsOf(s.claimScan, s.chain.chainId, dealId));
+      setRecipientView({ dealId, legIndex, rows });
     });
 
   const withdraw = (note: Note) =>
     run(async () => {
       setTxs([]);
-      setHandoff(null);
       const out = await s.transferOps.withdrawNote({ signer: s.signer!, config: s.chain, note, onStep: setStep });
       s.removeNote(note);
       setTxs([out.approveTxHash, out.txHash]);
@@ -198,7 +309,6 @@ export function TransfersPage() {
   const claim = (incoming: IncomingNote) =>
     run(async () => {
       setTxs([]);
-      setHandoff(null);
       const out = await s.transferOps.withdrawNote({ signer: s.signer!, config: s.chain, note: incoming.note, onStep: setStep });
       s.removeNote(incoming.note);
       setClaimRows((rows) => rows?.filter((row) => row.note.commitment !== incoming.commitment) ?? null);
@@ -225,9 +335,9 @@ export function TransfersPage() {
       <h1>Confidential transfers</h1>
       <p className="app-note">
         Move value inside a deal without showing the amounts on chain. A transfer splits one note into two, and a proof made in this page
-        shows the split is valid. The chain sees the notes and the proof, not the amounts. In this version only the wallet that created the
-        deal can move its notes. The deal total is public when it is funded, and the person you send a note to also learns its spend
-        secret.
+        shows the split is valid. The chain sees the notes and the proof, not the amounts. Only the wallet that created a deal can send from
+        it in this version. A recipient claims notes sent to their wallet. The deal total is public when it is funded, and the person you
+        send a note to also learns its spend secret.
       </p>
       {zkReady === false && (
         <p role="status" className="app-warn">
@@ -235,18 +345,21 @@ export function TransfersPage() {
         </p>
       )}
 
-      <h2>1. Your note key</h2>
-      {s.noteKey ? (
-        <p>
-          Share this key so others can send you notes: <Copyable value={s.noteKey.publicKey} label="note key" full />
-        </p>
-      ) : (
+      <h2>1. Your card</h2>
+      {!s.noteKey ? (
         <div className="app-row">
           <button type="button" className="btn btn-outline" disabled={busy || !s.signer} onClick={makeKey}>
             Create note key
           </button>
           <span className="app-note">Your wallet signs one message. Nothing is sent to the chain.</span>
         </div>
+      ) : s.address ? (
+        <p>
+          Share this card so others can send you notes. It holds your wallet and your note key:{" "}
+          <Copyable value={formatCard(s.address, s.noteKey.publicKey)} label="card" full />
+        </p>
+      ) : (
+        <p className="app-empty">Connect your wallet to make your card.</p>
       )}
 
       <h2>Notes for you</h2>
@@ -257,7 +370,7 @@ export function TransfersPage() {
       ) : (
         <>
           {scanning && <p className="app-status">Checking the chain for notes…</p>}
-          {claimRows && <ClaimList rows={claimRows} busy={busy} onClaim={claim} />}
+          {notesForYou && <ClaimList rows={notesForYou} busy={busy} onClaim={claim} />}
           {s.claimScan?.chainId === s.chain.chainId && s.claimScan.failedRanges.length > 0 && (
             <p role="status" className="app-warn">
               Some blocks could not be read. Refresh to try again.
@@ -312,9 +425,39 @@ export function TransfersPage() {
       ) : (
         <ul className="app-actions" aria-label="Your notes">
           {s.notes.map((n) => (
-            <NoteCard key={n.salt} note={n} busy={busy} onSplit={split} onWithdraw={withdraw} />
+            <NoteCard key={n.salt} note={n} busy={busy} onSend={sendToCard} onWithdraw={withdraw} />
           ))}
         </ul>
+      )}
+      {recipientView && (
+        <section className="app-action" aria-label="Recipients on this deal">
+          <p>
+            {recipientView.rows.length} of {MAX_LIVE_RECIPIENTS} recipients on this deal have a live right to claim. Revoke one to free a slot.
+          </p>
+          <ul>
+            {recipientView.rows.map((row) => (
+              <li key={row.wallet}>
+                <Copyable value={row.wallet} label="recipient wallet" kind="address" />{" "}
+                {row.revocable ? (
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    disabled={busy}
+                    onClick={() => void revokeRecipient(recipientView.dealId, recipientView.legIndex, row.wallet)}
+                  >
+                    Revoke
+                  </button>
+                ) : (
+                  <span className="app-note">
+                    {sendRecords(recipientView.dealId, row.wallet).length > 0
+                      ? "Has a note not claimed yet."
+                      : "Not sent from this page, so its notes cannot be checked here."}
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
 
       {step && <p className="app-status">{STEP_TEXT[step]}</p>}
@@ -332,27 +475,24 @@ export function TransfersPage() {
           ))}
         </div>
       )}
-      {handoff && (
-        <div className="app-action">
-          <p>Give this note to the recipient. It holds the spend secret, so send it privately.</p>
-          <pre data-testid="handoff-note">{JSON.stringify(handoff, null, 2)}</pre>
-          <Copyable value={JSON.stringify(handoff)} label="note" full={false} />
-        </div>
-      )}
 
-      <h2>Read a note sent to you</h2>
-      <div className="app-form">
-        <label>
-          Encrypted note
-          <input value={cipher} onChange={(e) => setCipher(e.target.value)} autoComplete="off" placeholder="0x…" />
-        </label>
-        <div className="app-row">
-          <button type="button" className="btn btn-outline" disabled={!cipher.trim()} onClick={read}>
-            Read note
-          </button>
+      <details className="app-legacy">
+        <summary>
+          <h2>Import a note sent before this change</h2>
+        </summary>
+        <div className="app-form">
+          <label>
+            Encrypted note
+            <input value={cipher} onChange={(e) => setCipher(e.target.value)} autoComplete="off" placeholder="0x…" />
+          </label>
+          <div className="app-row">
+            <button type="button" className="btn btn-outline" disabled={!cipher.trim()} onClick={read}>
+              Read note
+            </button>
+          </div>
+          {readOut && <pre data-testid="read-note">{readOut}</pre>}
         </div>
-        {readOut && <pre data-testid="read-note">{readOut}</pre>}
-      </div>
+      </details>
     </section>
   );
 }

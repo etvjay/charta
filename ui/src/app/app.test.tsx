@@ -14,6 +14,7 @@ import type { NoteKey } from "../transfers/noteKey";
 import { noteCommitment, type Note } from "../transfers/notes";
 import { creatorNoteSecrets } from "../transfers/recovery";
 import { VAULT_READ_ABI } from "../transfers/vaultRead";
+import { formatCard } from "../transfers/card";
 
 const ADDR = "0xabc0000000000000000000000000000000000001";
 const signer = { getAddress: async () => ADDR, signMessage: async () => "0xsig" } as never;
@@ -370,13 +371,18 @@ describe("transfers page", () => {
     splitNote: vi.fn(async () => ({ sent: { ...NOTE, amountBaseUnits: "10000000", salt: "333" }, change: { ...NOTE, amountBaseUnits: "32000000", salt: "444" }, txHash: "0xsplittx", approveTxHash: "0xapprtx" })),
     withdrawNote: vi.fn(async () => ({ txHash: "0xwithdrawtx", approveTxHash: "0xwapprtx" })),
     mintTestQusdc: vi.fn(async () => ({ txHash: "0xminttx" })),
+    grantRecipientMandate: vi.fn(async () => ({ txHash: "0xgranttx" })),
+    revokeRecipientMandate: vi.fn(async () => ({ txHash: "0xrevoketx" })),
   });
   const signerWithSig = { getAddress: async () => ADDR, signMessage: async () => "0x" + "ab".repeat(65) };
+  /** A recipient's card: a wallet and its note key. Throwaway keys, holding nothing. */
+  const RECIPIENT = "0x" + "55".repeat(20);
+  const RECIPIENT_CARD = formatCard(RECIPIENT, new SigningKey("0x" + "22".repeat(32)).compressedPublicKey);
 
   it("is in the app nav and explains the limits", async () => {
     mount("/app/transfers", { transferOps: ops() });
     expect(within(screen.getByRole("navigation", { name: "App" })).getByRole("link", { name: "Transfers" })).toHaveAttribute("href", "/app/transfers");
-    expect(screen.getByText(/only the wallet that created the deal can move its notes/i)).toBeInTheDocument();
+    expect(screen.getByText(/only the wallet that created a deal can send from it/i)).toBeInTheDocument();
   });
 
   it("funds a deal and lists the note it creates", async () => {
@@ -452,31 +458,35 @@ describe("transfers page", () => {
     const o = ops();
     mount("/app/transfers", { transferOps: o, notes: [NOTE] });
     await user.type(screen.getByLabelText("Amount to send (QUSDC)"), "10");
-    await user.click(screen.getByRole("button", { name: "Split and send" }));
+    await user.type(screen.getByLabelText("Recipient card"), RECIPIENT_CARD);
+    await user.click(screen.getByRole("button", { name: "Confirm and send" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(/note key first/i);
     expect(o.splitNote).not.toHaveBeenCalled();
   });
 
-  it("derives a note key, splits a note, and shows the note to hand over", async () => {
+  it("derives a note key, sends a note to a card, and shows no plaintext handoff", async () => {
     const user = userEvent.setup();
     const o = ops();
+    // The sender's own deal, so the creator check passes. The send needs the scan that runs on connect.
+    const sendReader = fakeClaimReader({ head: 0, logs: [], failFrom: new Set(), active: new Set(), spent: new Set(), revoked: false, deal: { originator: ADDR } }).reader;
     const router = createMemoryRouter(
-      [{ path: "/app", element: (<SessionProvider makeClient={() => ({ listDeals: async () => ({ deals: [], total: 0 }) }) as never} makeClaimReader={noClaims} transferOps={o as never} now={() => 1800000000000} initial={{ baseUrl: "http://x", apiKey: "", signer: signerWithSig as never, address: ADDR }}><AppLayout /></SessionProvider>), children: appChildren }],
+      [{ path: "/app", element: (<SessionProvider makeClient={() => ({ listDeals: async () => ({ deals: [], total: 0 }) }) as never} makeClaimReader={() => sendReader} transferOps={o as never} now={() => 1800000000000} initial={{ baseUrl: "http://x", apiKey: "", signer: signerWithSig as never, address: ADDR }}><AppLayout /></SessionProvider>), children: appChildren }],
       { initialEntries: ["/app/transfers"] }
     );
     render(<RouterProvider router={router} />);
     await user.click(screen.getByRole("button", { name: "Create note key" }));
-    expect(await screen.findByRole("button", { name: "Copy note key" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Copy card" })).toBeInTheDocument();
     expect(await screen.findByText("No notes for you yet.")).toBeInTheDocument();
     await user.type(screen.getByLabelText("Amount (QUSDC)"), "42");
     await user.click(screen.getByRole("button", { name: "Fund the deal" }));
     await screen.findByRole("list", { name: "Your notes" });
     await user.type(screen.getByLabelText("Amount to send (QUSDC)"), "10");
-    await user.type(screen.getByLabelText("Recipient wallet"), "0x" + "55".repeat(20));
-    await user.type(screen.getByLabelText("Recipient note key"), "0x02" + "ab".repeat(32));
-    await user.click(screen.getByRole("button", { name: "Split and send" }));
-    expect(o.splitNote).toHaveBeenCalledWith(expect.objectContaining({ sendAmountBaseUnits: "10000000", recipientAddress: "0x" + "55".repeat(20), note: NOTE }));
-    expect(await screen.findByTestId("handoff-note")).toHaveTextContent('"amountBaseUnits": "10000000"');
+    await user.type(screen.getByLabelText("Recipient card"), RECIPIENT_CARD);
+    await user.click(screen.getByRole("button", { name: "Confirm and send" }));
+    await vi.waitFor(() => expect(o.splitNote).toHaveBeenCalled());
+    expect(o.grantRecipientMandate).toHaveBeenCalledWith(expect.objectContaining({ wallet: getAddress(RECIPIENT), dealId: NOTE.dealId }));
+    expect(o.splitNote).toHaveBeenCalledWith(expect.objectContaining({ sendAmountBaseUnits: "10000000", recipientAddress: getAddress(RECIPIENT), note: NOTE }));
+    expect(screen.queryByTestId("handoff-note")).toBeNull();
     expect(within(screen.getByRole("list", { name: "Your notes" })).getByText("32 QUSDC")).toBeInTheDocument();
   });
 });

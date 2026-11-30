@@ -37,6 +37,8 @@ Use a dedicated signer key with no other funds. An agent that holds the key can 
 
 `charta_create_deal` and `charta_ingest_pain001` accept an optional `dealSalt` and return `dealIdBytes32` and `dealSalt`.
 
+Hosted deals are claimed on their leg page in the web app, and deals made on the Transfers page are claimed on the Transfers page.
+
 ## x402
 
 Pay-per-deal access for agents is off. The `POST /api/x402/deals` route returns 503.

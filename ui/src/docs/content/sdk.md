@@ -29,6 +29,8 @@ By default the client uses the hosted QIE Testnet API (chain 1983). Pass `networ
 - Compliance and webhooks: `getAuditTrail`, `getComplianceReport`, `registerWebhook`, `listWebhooks`, `revokeWebhook`.
 - Other: `getQiedexQuote`, `getOpenApiSpec`.
 
+Hosted deals are claimed on their leg page in the web app, and deals made on the Transfers page are claimed on the Transfers page.
+
 ## Helpers
 
 - `computeDealId` and `randomDealSalt` match the vault's deal id rule.

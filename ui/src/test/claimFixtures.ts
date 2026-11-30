@@ -27,6 +27,12 @@ export async function noteLog(note: NotePayload, blockNumber: number, publicKey 
   return { topics, data, blockNumber, transactionHash: "0x" + blockNumber.toString(16).padStart(64, "0") } as unknown as Log;
 }
 
+/** The log the vault emits when it grants `actor` a mandate on DEAL_ID: leg 0, a cap of 50 QUSDC. */
+export function grantLog(actor: string, blockNumber: number): Log {
+  const { topics, data } = iface.encodeEventLog("MandateGranted", [DEAL_ID, actor, 1n, 50_000_000n, 1900000000]);
+  return { topics, data, blockNumber, transactionHash: "0x" + blockNumber.toString(16).padStart(64, "0") } as unknown as Log;
+}
+
 export interface FakeVault {
   head: number;
   logs: Log[];
@@ -35,6 +41,10 @@ export interface FakeVault {
   active: Set<string>;
   spent: Set<string>;
   revoked: boolean;
+  /** Overrides for the deal. By default this test's wallet is the originator, with 50 QUSDC left. */
+  deal?: Partial<ClaimDeal>;
+  /** Overrides for one actor's mandate, keyed by lowercase address. */
+  mandates?: Record<string, Partial<ClaimMandate>>;
 }
 
 /** A vault stand-in. Tests change the state between refreshes to move the head, notes, and grants. */
@@ -49,13 +59,20 @@ export function fakeClaimReader(init: FakeVault) {
     getLogs,
     isCommitmentActive: async (_dealId, commitment) => state.active.has(commitment),
     isNullifierSpent: async (nullifier) => state.spent.has(nullifier),
-    getDeal: async (): Promise<ClaimDeal> => ({ expiresAt: 1900000000, cancelled: false }),
-    getMandate: async (): Promise<ClaimMandate> => ({
+    getDeal: async (): Promise<ClaimDeal> => ({
+      originator: WALLET,
+      remainingBalance: 50_000_000n,
+      expiresAt: 1900000000,
+      cancelled: false,
+      ...state.deal,
+    }),
+    getMandate: async (_dealId, actor): Promise<ClaimMandate> => ({
       legMask: 1n,
       maxAmount: 50_000_000n,
       spentAmount: 0n,
       expiresAt: 1900000000n,
       revoked: state.revoked,
+      ...state.mandates?.[actor.toLowerCase()],
     }),
   };
   return { reader, getLogs, state };

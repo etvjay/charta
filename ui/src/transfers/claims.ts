@@ -7,6 +7,8 @@ import type { Note } from "./notes";
 import { VAULT_READ_ABI, decodeVaultLogs, type DecodedFunded, type DecodedGrant } from "./vaultRead";
 
 export interface ClaimDeal {
+  originator: string;
+  remainingBalance: bigint;
   expiresAt: number;
   cancelled: boolean;
 }
@@ -63,7 +65,7 @@ export function claimStatus({
 }: {
   note: Note;
   wallet: string;
-  deal: ClaimDeal;
+  deal: Pick<ClaimDeal, "expiresAt" | "cancelled">;
   mandate: ClaimMandate;
   nowSeconds: number;
 }): ClaimStatus {
@@ -172,7 +174,12 @@ export function vaultClaimReader(chain: Pick<ChainConfig, "chainId" | "vault">):
     getDeal: (dealId) =>
       onVault(async (vault) => {
         const deal = await vault.getDeal(dealId);
-        return { expiresAt: Number(deal.expiresAt), cancelled: Boolean(deal.cancelled) };
+        return {
+          originator: deal.originator,
+          remainingBalance: BigInt(deal.remainingBalance),
+          expiresAt: Number(deal.expiresAt),
+          cancelled: Boolean(deal.cancelled),
+        };
       }),
     getMandate: (dealId, actor) =>
       onVault(async (vault) => {
