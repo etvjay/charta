@@ -84,6 +84,27 @@ The harness is `scripts/qa/qa-two-wallet.mjs`. It runs the built UI in headless 
 | 6 | two-wallet-1796067501237.json | **23 checks pass, 12 transactions all status 1.** Every check is scoped to this run's deal ID, and the claim is verified against the chain. Testnet. |
 | 7 | two-wallet-1796068871855.json | **Failed on mainnet.** 11 checks passed, then the creator's note recovery after a reload timed out. The cause was a slow chain scan, not a wrong answer. See below. |
 | 8 | two-wallet-1796071548827.json | **25 checks pass on mainnet, 12 transactions all status 1.** Verified against the chain independently. |
+| 9 | two-wallet-1796073414645.json | **23 checks pass on testnet against the deployed build**, 12 transactions all status 1. Verified against the chain independently. See below. |
+
+## Run 9, against the deployed build
+
+Run 9 ran on QIE Testnet at 21:16 UTC, against the live site after the docs deployment, so it exercised the exact build a visitor gets. 23 checks passed, 12 transactions all with receipt status 1, no page errors and no console errors. Deal `0x10d0c39bb64ab13f210963bda392dca2dd7cf8c8b16b17d80e2bba582bd6d38f`.
+
+The same independent check was run against the chain, decoding the transactions from the RPC rather than trusting the harness: all 12 transactions are mined with status 1, the funding transaction carries that deal ID and an amount of 10,000 base units, every later vault write carries the same deal ID, the claim spends the first split's first output commitment for 4,000 base units to the recipient wallet, the second split spends the change note, the chain shows one anchored receipt with the claim's nullifier, the nullifier reads as spent, and the token moved 4,000 base units to the recipient. The recipient's balance went from 25,000 to 29,000 base units.
+
+| Run 9 write | Gas used |
+| --- | --- |
+| Creator approve | 46,107 |
+| Creator create and fund deal | 239,171 |
+| Creator grant mandate (two) | 122,355 each |
+| Creator approve transfer | 135,996 |
+| Creator split | 505,073 |
+| Creator grant mandate | 40,326 |
+| Creator approve transfer | 82,108 |
+| Creator resend | 511,113 |
+| Recipient publish note key | 44,578 |
+| Recipient approve transfer | 126,000 |
+| Recipient claim | 438,103 |
 
 ## Run 5 was a false PASS
 
@@ -231,4 +252,4 @@ The vault's `zkVerifier` and `joinSplitVerifier` are the small adapter contracts
 
 - The real-wallet check (QIE Wallet, Keplr, Bitget, OKX) is not run.
 - The mainnet scan still reads the whole range from the deploy block on every reload. The race made it fast enough (9.8 seconds), but the scan itself is not cached on chain.
-- Both mainnet QA deals keep their unclaimed rest until they expire. The failed run's deal expires at 21:13:35 UTC and run 8's deal at 21:58:08 UTC, and `refund-sweep-mainnet-qa.mjs` refunds both and sweeps the QA key back to the deployer.
+- Both mainnet QA deals keep their unclaimed rest until they expire. `refund-sweep-mainnet-qa.mjs` refunds both and sweeps the QA key back to the deployer.
