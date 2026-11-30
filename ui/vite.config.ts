@@ -22,8 +22,12 @@ const ZK_FILES: Record<string, string> = {
 
 /** Serves the JoinSplit proving files at /zk and copies them into dist. They are build outputs that are not in git. */
 function zkArtifacts(): Plugin {
+  let isBuild = false;
   return {
     name: "charta-zk-artifacts",
+    configResolved(config) {
+      isBuild = config.command === "build";
+    },
     configureServer(server) {
       server.middlewares.use("/zk", (req, res, next) => {
         const file = ZK_FILES[(req.url ?? "").replace(/^\//, "").split("?")[0]];
@@ -35,8 +39,9 @@ function zkArtifacts(): Plugin {
       });
     },
     closeBundle() {
+      // Only a production build copies the files. Vite also closes the bundle when the dev server or the test runner stops.
       // Static hosts with a per-file size cap serve the proving files from elsewhere, see zkBaseUrl in the runtime config.
-      if (process.env.SKIP_ZK_COPY) return;
+      if (!isBuild || process.env.SKIP_ZK_COPY) return;
       const out = resolve(__dirname, "dist/zk");
       for (const [name, file] of Object.entries(ZK_FILES)) {
         if (!existsSync(file)) continue;
