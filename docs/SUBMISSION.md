@@ -34,7 +34,7 @@ Hackathon deadline: 23:59 CET, 30 Nov 2026 (22:59 UTC).
 - [x] Repo stays private (owner decision)
 - [x] npm packages published: `charta-sdk` 0.1.3, `charta-mcp-server` 0.1.4, `charta-api` 0.1.4
 - [ ] Revoke the npm token used for those releases (owner action; never reuse it)
-- [ ] Push the local commits to origin (each push needs owner approval)
+- [x] Push the local commits to origin (done: `origin/master` at `1231bdb`; each later push needs owner approval)
 - [ ] Send the two QIE team messages (drafted; the owner sends them)
 - [ ] Test with the real QIE Wallet, then Keplr, Bitget, and OKX
 - [ ] Record the demo video (deferred)

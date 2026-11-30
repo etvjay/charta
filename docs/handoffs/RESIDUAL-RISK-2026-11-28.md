@@ -2,7 +2,7 @@
 
 Status: local commits only; nothing pushed. This record lists what remains open after the 2026-11-28 security hardening, trusted-setup, Postgres, and Testnet 1983 redeploy work. Read it with [`AGENT-HANDOFF.md`](AGENT-HANDOFF.md), [`TESTNET-1983-REDEPLOY-2026-11-28-2.md`](TESTNET-1983-REDEPLOY-2026-11-28-2.md), and [`docs/superpowers/plans/2026-11-28-security-hardening.md`](../superpowers/plans/2026-11-28-security-hardening.md).
 
-**Update, 2026-11-30.** Open decisions 1 and 5 to 8 are settled (section 5). Later mainnet runs are recorded in [`MAINNET-1990-E2E-2026-11-29.md`](MAINNET-1990-E2E-2026-11-29.md), [`MAINNET-1990-E2E-2026-11-30.md`](MAINNET-1990-E2E-2026-11-30.md), and [`MAINNET-1990-QA-2026-11-30.md`](MAINNET-1990-QA-2026-11-30.md). Statements about mainnet and the UI in the body describe the 2026-11-28 state.
+**Update, 2026-11-30.** The branch is on `origin/master` at `1231bdb`. Open decisions 1 and 5 to 8 are settled (section 5). Later mainnet runs are recorded in [`MAINNET-1990-E2E-2026-11-29.md`](MAINNET-1990-E2E-2026-11-29.md), [`MAINNET-1990-E2E-2026-11-30.md`](MAINNET-1990-E2E-2026-11-30.md), and [`MAINNET-1990-QA-2026-11-30.md`](MAINNET-1990-QA-2026-11-30.md). Statements about mainnet and the UI in the body describe the 2026-11-28 state.
 
 *Accepted* items are design limits that are disclosed, not fixed. *Deferred* items are planned work that is not in this release. The limits that users see are listed in [`README.md`](../../README.md) under "Known limits"; this record does not repeat them.
 

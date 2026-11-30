@@ -134,7 +134,7 @@ const ok = verifyWebhookSignature(
 ## 4. AI Agent Integrations (MCP & x402)
 
 ### MCP Config (`charta-mcp-server`)
-Add to Claude Desktop / Cursor / Antigravity MCP config. Only the signer key is required: the server finds the hosted testnet API. To use your own API, also set `CHARTA_API_URL` (and `CHARTA_API_KEY` if it issues keys).
+Add to Claude Desktop / Cursor / Antigravity MCP config. Only the signer key is required: the server finds the hosted testnet API. Set `CHARTA_NETWORK=mainnet` to find the hosted mainnet API instead. To use your own API, also set `CHARTA_API_URL` (and `CHARTA_API_KEY` if it issues keys).
 
 ```json
 {
