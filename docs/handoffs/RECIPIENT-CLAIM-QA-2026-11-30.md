@@ -26,3 +26,14 @@ forge script script/DeployNoteKeyRegistry.s.sol:DeployNoteKeyRegistry --rpc-url 
 The first command is the dry run. The second is the broadcast. The password file path is not recorded here.
 
 Mainnet (1990): not deployed. Each mainnet transaction needs the user's exact approval.
+
+## Read endpoints (Task 4)
+
+Checked 2026-11-30 from the app's origin (`https://charta.pages.dev`). Each endpoint answered a CORS preflight (`OPTIONS`) with status 204 and `Access-Control-Allow-Origin: *`. Each one also returned its network's chain id from `eth_chainId`.
+
+| Endpoints | CORS preflight | eth_chainId |
+| --- | --- | --- |
+| `https://rpc1testnet.qie.digital` to `rpc5testnet` | 204, origin allowed | `0x7bf` (1983) |
+| `https://rpc1mainnet.qie.digital` to `rpc5mainnet` | 204, origin allowed | `0x7c6` (1990) |
+
+Testnet `rpc6` did not answer, so `ui/src/chain/readRpc.ts` leaves it out. A live read through `withReadRetry` on the same day returned testnet block 10066966 and mainnet block 12284223, with the chain ids above.
