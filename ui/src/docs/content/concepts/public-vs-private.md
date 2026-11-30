@@ -8,6 +8,7 @@ Charta limits who can read deal terms through the API. It does not hide everythi
 - Leg count, approval thresholds, the `dealRoot`, and leg commitments (hashes).
 - Mandates: grantee address, leg bitmask, cap, and expiry. Revocations too.
 - Recipient wallets for Transfers-page sends. The sender grants each recipient a mandate before the send, so the wallet is public. The note sent to it stays encrypted.
+- Published note keys. A wallet that publishes its note key to the registry emits `NoteKeyPublished`, which names the wallet and its public key. Anyone can read the mapping, so a published note key identifies its owner. The note private key is never published and never leaves the browser.
 - Approvals: approver address, transfer digest, and approval count.
 - Spent nullifiers (`NoteSpent`) and refunds (`DealRefunded`, with the amount).
 - Encrypted JoinSplit output notes (`EncryptedNoteCreated`). Only their recipients can read them.
@@ -17,6 +18,7 @@ Charta limits who can read deal terms through the API. It does not hide everythi
 
 - Amounts and output recipients of JoinSplit transfers. A JoinSplit splits one note into two encrypted output notes with a PLONK proof and creates no ERC-20 `Transfer` log.
 - The amount of a note sent from the Transfers page. Only its commitment and ciphertext appear on chain.
+- The note private key of a sender or a recipient. It never leaves the browser, and it is not on chain in any form.
 - Approvers see only a transfer digest. An approver who must check amounts needs the openings from the party that built the transfer, shared off chain.
 
 API-created deals are payout-only today. The JoinSplit relay returns `409` for them because API legs commit with keccak256, which the JoinSplit circuit cannot verify.

@@ -24,6 +24,17 @@ describe("docs content", () => {
     expect(getDoc("/docs/concepts/public-vs-private")!.body).toMatch(/claim payouts are public/i);
   });
 
+  it("the note key page names the registry addresses and the publish event", () => {
+    const body = getDoc("/docs/concepts/note-keys")!.body;
+    expect(body).toMatch(/0xCDb3519c7644Cd5B07e21391C1E73547a5ba41D6/);
+    expect(body).toMatch(/0xCF2ef4cCf3Cf788EfaA30222Cbc2D0Bec14d9a00/);
+    expect(body).toMatch(/NoteKeyPublished/);
+  });
+
+  it("public-vs-private says a published note key identifies its owner", () => {
+    expect(getDoc("/docs/concepts/public-vs-private")!.body).toMatch(/published note key identifies its owner/i);
+  });
+
   it("no docs page uses banned phrases", () => {
     for (const s of DOCS_NAV) {
       for (const i of s.items) {

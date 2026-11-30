@@ -21,6 +21,7 @@ export const DOCS_NAV: NavSection[] = [
     title: "Concepts",
     items: [
       { title: "Overview", path: "/docs/concepts/overview" },
+      { title: "Note keys and the registry", path: "/docs/concepts/note-keys" },
       { title: "What is public", path: "/docs/concepts/public-vs-private" },
     ],
   },
