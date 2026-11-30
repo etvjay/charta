@@ -22,8 +22,10 @@ const lines = [];
 
 const latest = await provider.getBlock("latest");
 lines.push(`latest block ${latest.number}, time ${latest.timestamp} (${new Date(latest.timestamp * 1000).toISOString()})`);
-const d = await vault.getDeal(result.dealId);
-lines.push(`deal ${result.dealId}: remainingBalance ${formatUnits(d.remainingBalance, 6)} QUSDC, expiresAt ${d.expiresAt} (${new Date(Number(d.expiresAt) * 1000).toISOString()}), cancelled ${d.cancelled}`);
+for (const dealId of result.dealIds ?? [result.dealId]) {
+  const d = await vault.getDeal(dealId);
+  lines.push(`deal ${dealId}: remainingBalance ${formatUnits(d.remainingBalance, 6)} QUSDC, expiresAt ${d.expiresAt} (${new Date(Number(d.expiresAt) * 1000).toISOString()}), cancelled ${d.cancelled}`);
+}
 lines.push(`QA key QUSDC ${formatUnits(await token.balanceOf(QA), 6)}, QIE ${formatUnits(await provider.getBalance(QA), 18)} (wei ${await provider.getBalance(QA)})`);
 lines.push(`deployer QUSDC ${formatUnits(await token.balanceOf(DEPLOYER), 6)}, QIE ${formatUnits(await provider.getBalance(DEPLOYER), 18)}`);
 for (const s of result.sweeps) {

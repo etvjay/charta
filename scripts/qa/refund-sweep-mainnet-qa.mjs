@@ -43,9 +43,16 @@ const token = new Contract(TOKEN, ERC20, provider);
 const harness = JSON.parse(readFileSync(HARNESS_OUT, "utf8"));
 if (harness.network !== "mainnet" || harness.chainId !== CHAIN_ID) throw new Error("harness output is not a mainnet run");
 const qa = new Wallet(readFileSync(QA_KEY_FILE, "utf8").trim(), provider);
-if (qa.address.toLowerCase() !== harness.key.toLowerCase()) throw new Error("QA key does not match the harness output");
+if (qa.address.toLowerCase() !== harness.creator.toLowerCase()) throw new Error("QA key does not match the harness output");
 
-const result = { network: "mainnet", chainId: CHAIN_ID, key: qa.address, dealId: null, refund: null, sweeps: [], ok: false };
+// The deals to refund. DEAL_IDS lists them, comma separated, when the run file holds only the latest one.
+const listed = (process.env.DEAL_IDS || harness.dealId || "")
+  .split(",")
+  .map((s) => s.trim())
+  .filter(Boolean);
+if (!listed.length) throw new Error("no deal to refund");
+
+const result = { network: "mainnet", chainId: CHAIN_ID, key: qa.address, dealId: null, dealIds: listed, refunds: [], sweeps: [], ok: false };
 const save = () => writeFileSync(RESULT_FILE, JSON.stringify(result, null, 2));
 const send = async (label, txPromise) => {
   const tx = await txPromise;
@@ -57,37 +64,36 @@ const send = async (label, txPromise) => {
   return r;
 };
 
-const created = harness.rows.find((row) => row.name === "createAndFundDeal");
-const dealId = created?.dealId ?? null;
-result.dealId = dealId;
-if (dealId) {
+for (const dealId of listed) {
   let d = await vault.getDeal(dealId);
   if (d.originator.toLowerCase() === ZERO) {
-    console.log("deal not found on chain; no refund");
-  } else {
-    console.log(`deal ${dealId}: originator is QA key ${d.originator.toLowerCase() === qa.address.toLowerCase()}, remainingBalance ${formatUnits(d.remainingBalance, 6)} QUSDC, expiresAt ${d.expiresAt}, cancelled ${d.cancelled}`);
-    if (d.originator.toLowerCase() !== qa.address.toLowerCase()) throw new Error("deal originator is not the QA key");
-    if (!DRY && d.remainingBalance > 0n && !d.cancelled) {
-      let t = BigInt((await provider.getBlock("latest")).timestamp);
-      const due = BigInt(d.expiresAt) + MARGIN_S;
-      console.log(`chain time ${t}, refund allowed after ${due}`);
-      while (t <= due) {
-        console.log(`waiting ${due - t} s for the deal to expire`);
-        await new Promise((r) => setTimeout(r, Math.min(Number(due - t), 120) * 1000));
-        t = BigInt((await provider.getBlock("latest")).timestamp);
-      }
-      const fee = await provider.getFeeData();
-      const price = fee.maxFeePerGas ?? fee.gasPrice;
-      if (price > MAX_GWEI) throw new Error("gas price above the limit");
-      const amount = d.remainingBalance;
-      const before = await token.balanceOf(qa.address);
-      await send("refundExpiredDeal", new Contract(VAULT, VAULT_ABI, qa).refundExpiredDeal(dealId));
-      d = await vault.getDeal(dealId);
-      const gained = (await token.balanceOf(qa.address)) - before;
-      result.refund = { amount: amount.toString(), gained: gained.toString(), remainingAfter: d.remainingBalance.toString(), cancelled: d.cancelled };
-      console.log(`refund gained ${formatUnits(gained, 6)} QUSDC, remaining ${d.remainingBalance}, cancelled ${d.cancelled}`);
-      if (gained !== amount || d.remainingBalance !== 0n || !d.cancelled) throw new Error("refund did not match the deal state");
+    console.log(`deal ${dealId}: not found on chain; no refund`);
+    continue;
+  }
+  console.log(`deal ${dealId}: originator is QA key ${d.originator.toLowerCase() === qa.address.toLowerCase()}, remainingBalance ${formatUnits(d.remainingBalance, 6)} QUSDC, expiresAt ${d.expiresAt}, cancelled ${d.cancelled}`);
+  if (d.originator.toLowerCase() !== qa.address.toLowerCase()) throw new Error("deal originator is not the QA key");
+  if (!DRY && d.remainingBalance > 0n && !d.cancelled) {
+    let t = BigInt((await provider.getBlock("latest")).timestamp);
+    const due = BigInt(d.expiresAt) + MARGIN_S;
+    console.log(`chain time ${t}, refund allowed after ${due}`);
+    while (t <= due) {
+      console.log(`waiting ${due - t} s for the deal to expire`);
+      await new Promise((r) => setTimeout(r, Math.min(Number(due - t), 120) * 1000));
+      t = BigInt((await provider.getBlock("latest")).timestamp);
     }
+    const fee = await provider.getFeeData();
+    const price = fee.maxFeePerGas ?? fee.gasPrice;
+    if (price > MAX_GWEI) throw new Error("gas price above the limit");
+    const amount = d.remainingBalance;
+    const before = await token.balanceOf(qa.address);
+    await send(`refundExpiredDeal ${dealId}`, new Contract(VAULT, VAULT_ABI, qa).refundExpiredDeal(dealId));
+    d = await vault.getDeal(dealId);
+    const gained = (await token.balanceOf(qa.address)) - before;
+    result.refunds.push({ dealId, amount: amount.toString(), gained: gained.toString(), remainingAfter: d.remainingBalance.toString(), cancelled: d.cancelled });
+    console.log(`refund gained ${formatUnits(gained, 6)} QUSDC, remaining ${d.remainingBalance}, cancelled ${d.cancelled}`);
+    if (gained !== amount || d.remainingBalance !== 0n || !d.cancelled) throw new Error("refund did not match the deal state");
+  } else {
+    result.refunds.push({ dealId, amount: d.remainingBalance.toString(), gained: "0", remainingAfter: d.remainingBalance.toString(), cancelled: d.cancelled });
   }
 }
 

@@ -49,11 +49,13 @@ Testnet `rpc6` did not answer, so `ui/src/chain/readRpc.ts` leaves it out. A liv
 
 The read-back matched the derived key. The testnet gas price was 7 wei. The larger publish used 120,673 gas, so `FALLBACK_GAS.publishNoteKey` is 250,000, which is at least twice that value.
 
-Mainnet: not published yet. The mainnet registry is deployed now, so the first real mainnet publish will come from the mainnet two-wallet QA run.
+Mainnet: published in the mainnet two-wallet QA run 8, in transaction `0xe5217d2e6fa1280d8388eb5b2c587e89bf2782114828e789179e60b922706586` (block 12289813), with 44,578 gas used. The registry mapped the key back to the recipient wallet, which the run checked on chain.
 
 ## Live scan (Task 5)
 
 On QIE Testnet, the scan from the deploy block (10029419) read 103 vault logs in 4 chunks of 10,000 blocks. Each `eth_getLogs` chunk took 0.4 to 1.5 seconds. On mainnet, from block 12241611, it read 16 logs in 5 chunks.
+
+The mainnet chunks are much slower than the testnet ones. A wide historical `eth_getLogs` took about 23 seconds on rpc1, 17 on rpc2, 8 to 10 on rpc3, 1 on rpc4 and 0.6 on rpc5. Reading the endpoints one after another made the mainnet scan take 108.8 seconds. Reading them all at once and keeping the first answer takes 9.8 seconds for the same range. That change is described under "Mainnet two-wallet QA" below.
 
 ## Note index (Task 14)
 
@@ -79,7 +81,9 @@ The harness is `scripts/qa/qa-two-wallet.mjs`. It runs the built UI in headless 
 | 3 | two-wallet-1796062219293.json | A Puppeteer protocol timeout (180 seconds) during the claim. |
 | 4 | two-wallet-1796062510876.json | 15 checks passed, including both refusals and the reload of the change note. The resend transfer was confirmed on chain (blocks 10069587, 10069589, 10069596, all status 1), but the page did not show the reduced change note within 15 minutes. |
 | 5 | two-wallet-1796063949936.json | Reported ALL PASS, but the result was **false**. See the section below. |
-| 6 | two-wallet-1796067501237.json | **23 checks pass, 12 transactions all status 1.** Every check is scoped to this run's deal ID, and the claim is verified against the chain. |
+| 6 | two-wallet-1796067501237.json | **23 checks pass, 12 transactions all status 1.** Every check is scoped to this run's deal ID, and the claim is verified against the chain. Testnet. |
+| 7 | two-wallet-1796068871855.json | **Failed on mainnet.** 11 checks passed, then the creator's note recovery after a reload timed out. The cause was a slow chain scan, not a wrong answer. See below. |
+| 8 | two-wallet-1796071548827.json | **25 checks pass on mainnet, 12 transactions all status 1.** Verified against the chain independently. |
 
 ## Run 5 was a false PASS
 
@@ -136,9 +140,71 @@ Run 5 ran on the build before the revoke fallback change. That change alters onl
 
 ## Mainnet two-wallet QA
 
-The harness takes `NETWORK=mainnet` to run against QIE Mainnet (1990), the vault `0x183A05b900ff91f2286151c6ED9a0b3F6bD7535f`, and the registry `0xCF2ef4cCf3Cf788EfaA30222Cbc2D0Bec14d9a00`. The mainnet run has not been done yet. On mainnet the harness sends no funds of its own: the creator must already hold the deal amount in QUSDC and both wallets must hold QIE for gas, and the run stops if they do not. `PREFLIGHT=1` runs the read-only checks and stops before any page opens.
+The harness takes `NETWORK=mainnet` to run against QIE Mainnet (1990), the vault `0x183A05b900ff91f2286151c6ED9a0b3F6bD7535f`, and the registry `0xCF2ef4cCf3Cf788EfaA30222Cbc2D0Bec14d9a00`. On mainnet the harness sends no funds of its own: the creator must already hold the deal amount in QUSDC and both wallets must hold QIE for gas, and the run stops if they do not. `PREFLIGHT=1` runs the read-only checks and stops before any page opens.
 
-The funding plan and the exact run command are in [HANDOFF-2026-11-30-2000.md](HANDOFF-2026-11-30-2000.md).
+### Run 7 failed on a slow scan, not on a wrong answer
+
+The first mainnet run, `two-wallet-1796068871855.json`, started 20:01:11 UTC and stopped after 11 checks with "Waiting failed: 300000ms exceeded" at "creator recovers the first note after a reload, before any split". The deal was `0x1d9138419d58bfa9de30ec70123fb5f947d529ff493246bdd7fbf139e7d080bd`. The creator's approve, `createAndFundDeal` and `grantMandate` were mined at blocks 12289082, 12289084 and 12289086, and the recipient's registry publish was mined at block 12289078. There were no page errors and no console errors.
+
+The events were on chain and the page's topics matched them, so this was a speed problem. The cause was in the read helper:
+
+- `claimScan` is React state, so every reload rescans from `chain.deployBlock` (mainnet 12241611) to the head in 10,000 block chunks.
+- `withReadRetry` tried the endpoints one after another with a 15 second timeout each.
+- A wide historical `eth_getLogs` took about 23 seconds on rpc1, 17 on rpc2, 8 to 10 on rpc3, 1 on rpc4 and 0.6 on rpc5.
+
+So every chunk burned about 22 seconds before it reached a fast endpoint. Measured: a five chunk scan took **108.8 seconds** with the ordered retry, and **5.1 seconds** when every endpoint was asked at once.
+
+### The fix: ask every endpoint at once
+
+`withReadRace` in `ui/src/chain/readRpc.ts` sends the read to every endpoint at the same time with `Promise.any` and keeps the first answer that arrives. A failed round still calls every endpoint, and the rounds repeat like the ordered retry does. Single value reads keep the ordered retry, because those are cheap and the first answer is usually fine.
+
+The log read in `ui/src/transfers/claims.ts` now uses the race. Measured on mainnet after the fix: the full range from 12241611 to the head took **9.8 seconds** and found the run's deal event. The fix is commit `2bf8235`, and the live site runs that build.
+
+### Run 8 passed on mainnet, verified against the chain
+
+`two-wallet-1796071548827.json`, started 20:45:48 UTC, finished 20:49:33 UTC (3.75 minutes). **25 checks, 0 failures, 12 transactions all status 1**, no page errors, no console errors. Deal 0.01 QUSDC, split 0.004, resend 0.001, 0.05 days. Deal ID `0x048a47164d0fe4d6eab6f73a80805b9ae65f501d2d30b72b941724f337bccc78`.
+
+The transactions were decoded again straight from the RPC, independently of the harness output:
+
+- All 12 transactions exist on chain, are mined, and have receipt status 1.
+- The `createAndFundDeal` input decodes to that deal ID, with an amount of 10,000 base units (0.01 QUSDC).
+- Every later vault write (both grants, both approvals, both transfers and the claim) carries that same deal ID.
+- The claim's commitment equals `outCommitments[0]` of the first split, so it spends the note this run's split created.
+- The claim amount is 4,000 base units, the 0.004 QUSDC split.
+- The claim's stealth address is the recipient wallet `0x0816b6f6ffADD8ace6d84733D6d48CCd70A38285`.
+- The second split spends `outCommitments[1]` of the first split, the change note.
+- The chain shows one `ConfidentialReceiptAnchored` for this deal, with an amount of 4,000 and the claim's nullifier.
+- The chain shows the note spent for this deal, and `isNullifierSpent` returns true for the claim's nullifier.
+- The token transfer of 4,000 base units went to the recipient wallet.
+
+| Run 8 write | Gas used | Gas limit |
+| --- | --- | --- |
+| Creator approve | 46,937 | 93,874 |
+| Creator create and fund deal | 240,618 | 481,236 |
+| Creator grant mandate (two) | 122,355 each | 244,710 each |
+| Creator approve transfer | 135,996 | 271,992 |
+| Creator split | 503,237 | 1,006,474 |
+| Creator grant mandate | 40,326 | 80,652 |
+| Creator approve transfer | 82,108 | 164,216 |
+| Creator resend | 510,219 | 1,020,438 |
+| Creator revoke mandate | 38,866 | 38,866 |
+| Recipient publish note key | 44,578 | 89,156 |
+| Recipient approve transfer | 125,976 | 251,952 |
+| Recipient claim | 454,239 | 908,478 |
+
+This is the first real mainnet registry publish and the first mainnet recipient claim.
+
+### Mainnet funding
+
+F1 to F3 were sent with the user's approval at 19:56 UTC, from the deployer `0xfE12519c292C6Cdb7b9f22E49987e82B5CCb1303`:
+
+| ID | To | Amount | Transaction | Block |
+| --- | --- | --- | --- | --- |
+| F1 | creator | 0.01 QIE | 0xd787fd1c... | 12289064 |
+| F2 | recipient | 0.01 QIE | 0x8177c9c8... | 12289066 |
+| F3 | creator | 0.01 QUSDC | 0xb7944f15... | 12289068 |
+
+The failed run spent the creator's QUSDC on its deal, so the creator was topped up before run 8, again with the user's approval: 0.01 QIE in transaction `0x1b579f51314e0fb895367b14133dd87ea9acf5215e47f3db385332bccac6410e` (block 12289804) and 0.01 QUSDC in transaction `0x57854f4b3900659b78f3251a4eecbf1cd0dbec97c40291942fee946354317197` (block 12289806). Both have status 1.
 
 ## ZK verifiers on both networks
 
@@ -147,5 +213,5 @@ The vault's `zkVerifier` and `joinSplitVerifier` are the small adapter contracts
 ## Gaps
 
 - The real-wallet check (QIE Wallet, Keplr, Bitget, OKX) is not run.
-- No mainnet QA deal has run yet, so no mainnet note key has been published.
-- The mainnet registry publish has not happened, so the browser path with a real published key on mainnet is not exercised.
+- The mainnet scan still reads the whole range from the deploy block on every reload. The race made it fast enough (9.8 seconds), but the scan itself is not cached on chain.
+- Both mainnet QA deals keep their unclaimed rest until they expire. The failed run's deal expires at 21:13:35 UTC and run 8's deal at 21:58:08 UTC, and `refund-sweep-mainnet-qa.mjs` refunds both and sweeps the QA key back to the deployer.
