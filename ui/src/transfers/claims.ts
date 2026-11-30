@@ -1,5 +1,5 @@
 import { Contract, SigningKey, type Log } from "ethers";
-import { withReadRetry, type ReadNetwork } from "../chain/readRpc";
+import { withReadRace, withReadRetry, type ReadNetwork } from "../chain/readRpc";
 import type { ChainConfig } from "../chain/vault";
 import { scanVaultLogs, type BlockRange, type LogFilter } from "./discovery";
 import { fetchNoteIndex, noteIndexBaseUrl, type IndexCoverage, type IndexedNote, type NoteIndex } from "./indexClient";
@@ -276,7 +276,9 @@ export function vaultClaimReader(chain: Pick<ChainConfig, "chainId" | "vault" | 
     withReadRetry(network, (provider) => run(new Contract(chain.vault, VAULT_READ_ABI, provider)));
   return {
     head: () => withReadRetry(network, (provider) => provider.getBlockNumber()),
-    getLogs: (filter) => withReadRetry(network, (provider) => provider.getLogs(filter)),
+    // A log read over a wide range is slow on some endpoints and fast on others, so every endpoint is asked at once
+    // and the first answer is kept. Reading them one after another made a mainnet scan take minutes.
+    getLogs: (filter) => withReadRace(network, (provider) => provider.getLogs(filter)),
     isCommitmentActive: (dealId, commitment) => onVault((vault) => vault.isCommitmentActive(dealId, commitment)),
     isNullifierSpent: (nullifier) => onVault((vault) => vault.isNullifierSpent(nullifier)),
     getDeal: (dealId) =>

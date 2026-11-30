@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { JsonRpcProvider } from "ethers";
-import { READ_RPC_URLS, readRequest, withReadRetry } from "./readRpc";
+import { READ_RPC_URLS, readRequest, withReadRace, withReadRetry } from "./readRpc";
 
 // Fake providers only carry the URL they were built for. These tests make no network calls.
 const fakeProvider = (url: string) => ({ url }) as unknown as JsonRpcProvider;
@@ -100,5 +100,75 @@ describe("withReadRetry", () => {
     );
     await expect(attempt).rejects.toThrow("down");
     expect(calls).toBe(mainnetUrls.length);
+  });
+});
+
+describe("withReadRace", () => {
+  it("keeps the first answer, not the first endpoint", async () => {
+    const result = await withReadRace(
+      "mainnet",
+      async (p) => {
+        const url = urlOf(p);
+        if (url === mainnetUrls[0]) await new Promise((r) => setTimeout(r, 50));
+        return url;
+      },
+      { makeProvider: fakeProvider },
+    );
+    expect(result).toBe(mainnetUrls[1]);
+  });
+
+  it("does not wait for a slow endpoint once another one answered", async () => {
+    const started = Date.now();
+    const result = await withReadRace(
+      "mainnet",
+      async (p) => {
+        const url = urlOf(p);
+        if (url === mainnetUrls[0]) await new Promise((r) => setTimeout(r, 5000));
+        return url;
+      },
+      { makeProvider: fakeProvider },
+    );
+    expect(result).toBe(mainnetUrls[1]);
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+
+  it("asks every endpoint at once, so a fast one is not stuck behind a slow one", async () => {
+    const seen: string[] = [];
+    await withReadRace(
+      "testnet",
+      async (p) => {
+        seen.push(urlOf(p));
+        return "ok";
+      },
+      { makeProvider: fakeProvider },
+    );
+    expect(seen.sort()).toEqual([...testnetUrls].sort());
+  });
+
+  it("throws the last error when every endpoint fails", async () => {
+    const attempt = withReadRace(
+      "testnet",
+      async (p) => {
+        throw new Error(`down ${urlOf(p)}`);
+      },
+      { makeProvider: fakeProvider, baseDelayMs: 0, rounds: 1 },
+    );
+    await expect(attempt).rejects.toThrow(`down ${testnetUrls[4]}`);
+  });
+
+  it("tries the whole list again after a round fails", async () => {
+    let calls = 0;
+    const result = await withReadRace(
+      "testnet",
+      async (p) => {
+        calls++;
+        if (calls <= testnetUrls.length) throw new Error("down");
+        return urlOf(p);
+      },
+      { makeProvider: fakeProvider, baseDelayMs: 0 },
+    );
+    expect(result).toBe(testnetUrls[0]);
+    // Every round asks every endpoint, so a second round is one full list again.
+    expect(calls).toBe(testnetUrls.length * 2);
   });
 });
