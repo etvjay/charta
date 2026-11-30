@@ -1,5 +1,11 @@
 # Charta — Full Agent Handoff Document
 
+> **Superseded on 2026-11-30.** This document describes the state of the build on 2026-11-28. The current
+> handoff is [HANDOFF-2026-11-30-2000.md](HANDOFF-2026-11-30-2000.md), which covers the mainnet deployment,
+> the recipient claim flow on both chains, and what is left to do. Read that one first. The sections below
+> still describe the contracts, the API, the SDK and the MCP server accurately, but the test counts, the
+> deployment list and the remaining tasks in section 3 are out of date.
+
 **Date:** 2026-11-28  
 **Repo:** `<repo>` (`master` branch; local commits only, nothing pushed; HEAD before the 2026-11-28 hardening work was `265dfad`)  
 **Product Name:** **Charta** — *Confidential Multiparty Deal Settlement on QIE*  
