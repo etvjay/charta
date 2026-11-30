@@ -26,6 +26,7 @@ Mainnet scripts move real QUSDC and QIE. Run them only with explicit approval.
 | `refund-sweep-mainnet-qa.mjs` | Waits for the deal to expire, refunds it, then sweeps QUSDC and QIE to the deployer. `DRY=1` only reads. | Up to 3 transactions, none with `DRY=1` |
 | `check-refund-mainnet.mjs` | Read-only check of the refund and sweeps. | No |
 | `publish-note-key-gas.mjs` | Publishes the QA key's note key to the testnet registry twice and prints the gas each publish used. Testnet only. | 2 transactions (testnet) |
+| `qa-two-wallet.mjs` | Two-wallet run of recipient claims in the UI. The recipient publishes its note key, the creator sends by key only, the recipient claims, and the creator reloads to recover its notes. It also measures the revoke gas. Testnet only. Serve a build with `UI_URL`; it need not be the hosted site. | Testnet transactions only, plus two proofs |
 
 ## Environment
 
@@ -40,6 +41,7 @@ Mainnet scripts move real QUSDC and QIE. Run them only with explicit approval.
 | `HARNESS_OUT` | `refund-sweep-mainnet-qa.mjs` | Output JSON of the matching `qa-network.mjs` run |
 | `RESULT_FILE` | `refund-sweep-mainnet-qa.mjs`, `check-refund-mainnet.mjs` | Refund and sweep result JSON |
 | `DRY` | `refund-sweep-mainnet-qa.mjs` | `1` reads state only and writes nothing |
+| `RECIPIENT_KEY_FILE`, `UI_URL`, `MODE`, `DAYS` | `qa-two-wallet.mjs` | Recipient key file (0600, outside the repo), the build under test (default `http://127.0.0.1:4190`), the stub gas mode (`estimate-fail` by default, or `baseline`), and the deal expiry in days |
 
 ## Mainnet run used on 2026-11-30
 
