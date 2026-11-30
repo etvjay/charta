@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { Wallet, TypedDataEncoder, verifyTypedData, ZeroHash } from "ethers";
 import { approveTransfer, fundDeal, grantMandate, signClaim, CLAIM_TYPES } from "./vault";
+import { FALLBACK_GAS } from "./preflight";
 
 const cfg = { chainId: 1983, vault: "0x" + "aa".repeat(20), token: "0x" + "bb".repeat(20) };
 const fakeSigner = { getAddress: async () => "0x" + "cc".repeat(20) } as never;
@@ -118,5 +119,38 @@ describe("grantMandate", () => {
   it("refuses a malformed holder address", async () => {
     const f = fakeContracts();
     await expect(grantMandate({ signer: fakeSigner, config: cfg, dealIdBytes32: deal.dealIdBytes32, holder: "0x12", legIndex: 0, maxAmountBaseUnits: "1", expiresAt: 1, contractFactory: f.contractFactory as never })).rejects.toThrow(/address/i);
+  });
+});
+
+describe("other vault writes when the wallet cannot estimate gas", () => {
+  const noData = () => Object.assign(new Error("missing revert data"), { code: "CALL_EXCEPTION", data: null });
+
+  it("retries createAndFundDeal with its fixed gas limit and the same arguments", async () => {
+    const f = fakeContracts();
+    f.vaultC.createAndFundDeal.mockRejectedValueOnce(noData());
+    const out = await fundDeal({ signer: fakeSigner, config: cfg, deal, contractFactory: f.contractFactory as never });
+    expect(f.vaultC.createAndFundDeal).toHaveBeenCalledTimes(2);
+    expect(f.vaultC.createAndFundDeal).toHaveBeenLastCalledWith(
+      deal.dealIdBytes32, deal.dealSalt, deal.dealRoot, 43500000n, 1900000000, deal.commitments, deal.legThresholds, { gasLimit: FALLBACK_GAS.createDeal }
+    );
+    expect(out.fundTxHash).toBe("0xfund");
+  });
+
+  it("retries grantMandate with its fixed gas limit", async () => {
+    const f = fakeContracts();
+    f.vaultC.grantMandate.mockRejectedValueOnce(noData());
+    const holder = "0x" + "dd".repeat(20);
+    const out = await grantMandate({ signer: fakeSigner, config: cfg, dealIdBytes32: deal.dealIdBytes32, holder, legIndex: 0, maxAmountBaseUnits: "42000000", expiresAt: 1900000000, contractFactory: f.contractFactory as never });
+    expect(f.vaultC.grantMandate).toHaveBeenLastCalledWith(deal.dealIdBytes32, holder, 1n, 42000000n, 1900000000, { gasLimit: FALLBACK_GAS.grantMandate });
+    expect(out).toEqual({ txHash: "0xmandate" });
+  });
+
+  it("retries approveTransfer with its fixed gas limit", async () => {
+    const f = fakeContracts();
+    f.vaultC.approveTransfer.mockRejectedValueOnce(noData());
+    const digest = "0x" + "99".repeat(32);
+    const out = await approveTransfer({ signer: fakeSigner, config: cfg, dealIdBytes32: deal.dealIdBytes32, legIndex: 1, transferDigest: digest, contractFactory: f.contractFactory as never });
+    expect(f.vaultC.approveTransfer).toHaveBeenLastCalledWith(deal.dealIdBytes32, 1, digest, { gasLimit: FALLBACK_GAS.approveTransfer });
+    expect(out).toEqual({ txHash: "0xapproved" });
   });
 });

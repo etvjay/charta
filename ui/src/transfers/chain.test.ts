@@ -4,6 +4,7 @@ import { Wallet } from "ethers";
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createConfidentialDeal, mintTestQusdc, splitNote, withdrawNote } from "./chain";
+import { FALLBACK_GAS } from "../chain/preflight";
 import { decryptNote, noteCommitment } from "./notes";
 import type { ClaimInput, JoinSplitInput } from "./prove";
 
@@ -11,10 +12,16 @@ const config = { chainId: 1983, vault: "0x" + "aa".repeat(20), token: "0x" + "bb
 const CLAIM_WASM = "/home/ubuntu/qie/circuits/build/deal_claim_js/deal_claim.wasm";
 const WASM = "/home/ubuntu/qie/circuits/build/joinsplit_js/joinsplit.wasm";
 
-function fakeContracts(allowance = 0n) {
+function fakeContracts(allowance = 0n, failFirst: string[] = []) {
   const calls: { name: string; args: unknown[] }[] = [];
+  const pending = [...failFirst];
   const tx = (name: string) => async (...args: unknown[]) => {
     calls.push({ name, args });
+    const i = pending.indexOf(name);
+    if (i >= 0) {
+      pending.splice(i, 1);
+      throw Object.assign(new Error("missing revert data"), { code: "CALL_EXCEPTION", data: null });
+    }
     return { hash: "0x" + name, wait: async () => ({}) };
   };
   const factory = (_a: string, abi: readonly string[]) =>
@@ -176,5 +183,60 @@ describe("mintTestQusdc", () => {
     const factory = (() => ({ mint: async (...a: unknown[]) => { calls.push(a); } })) as never;
     await expect(mintTestQusdc({ signer: Wallet.createRandom(), config: { ...config, chainId: 1990 }, amountBaseUnits: "1", contractFactory: factory })).rejects.toThrow(/testnet/i);
     expect(calls).toHaveLength(0);
+  });
+
+  it("retries the mint with its fixed gas limit when the wallet cannot estimate", async () => {
+    const signer = Wallet.createRandom();
+    const calls: unknown[][] = [];
+    const factory = (() => ({
+      mint: async (...a: unknown[]) => {
+        calls.push(a);
+        if (calls.length === 1) throw Object.assign(new Error("missing revert data"), { code: "CALL_EXCEPTION", data: null });
+        return { hash: "0xmint", wait: async () => ({}) };
+      },
+    })) as never;
+    const out = await mintTestQusdc({ signer, config, amountBaseUnits: "100000000", contractFactory: factory });
+    expect(calls).toEqual([[signer.address, 100000000n], [signer.address, 100000000n, { gasLimit: FALLBACK_GAS.mint }]]);
+    expect(out.txHash).toBe("0xmint");
+  });
+});
+
+describe("wallet writes when the wallet cannot estimate gas", () => {
+  it("createConfidentialDeal retries approve, create, and grant with their fixed gas limits", async () => {
+    const { calls, factory } = fakeContracts(0n, ["approve", "createAndFundDeal", "grantMandate"]);
+    await createConfidentialDeal({ signer: Wallet.createRandom(), config, amountBaseUnits: "42000000", expiresAt: 1900000000, contractFactory: factory });
+    expect(calls.map((c) => c.name)).toEqual(["approve", "approve", "createAndFundDeal", "createAndFundDeal", "grantMandate", "grantMandate"]);
+    expect(calls[0].args).toHaveLength(2);
+    expect(calls[1].args.at(-1)).toEqual({ gasLimit: FALLBACK_GAS.approve });
+    expect(calls[3].args.at(-1)).toEqual({ gasLimit: FALLBACK_GAS.createDeal });
+    expect(calls[5].args.at(-1)).toEqual({ gasLimit: FALLBACK_GAS.grantMandate });
+  });
+
+  it("splitNote retries the approval and the transfer with their fixed gas limits", async () => {
+    const signer = Wallet.createRandom();
+    const recipient = Wallet.createRandom();
+    const own = Wallet.createRandom();
+    const fake = fakeContracts(10n ** 12n, ["approveTransfer", "transfer"]);
+    const created = await createConfidentialDeal({ signer, config, amountBaseUnits: "10000000000", expiresAt: 1900000000, contractFactory: fake.factory });
+    fake.calls.length = 0;
+    await splitNote({
+      signer, config, note: created.note, sendAmountBaseUnits: "6000000000", recipientAddress: recipient.address,
+      recipientNoteKey: recipient.signingKey.compressedPublicKey, ownNoteKey: own.signingKey.compressedPublicKey,
+      prover: vi.fn(async () => ({ proof: "0xproof", publicInputs: [] })), contractFactory: fake.factory,
+    });
+    expect(fake.calls.map((c) => c.name)).toEqual(["approveTransfer", "approveTransfer", "transfer", "transfer"]);
+    expect(fake.calls[1].args.at(-1)).toEqual({ gasLimit: FALLBACK_GAS.approveTransfer });
+    expect(fake.calls[3].args.at(-1)).toEqual({ gasLimit: FALLBACK_GAS.zkTransfer });
+  });
+
+  it("withdrawNote retries the approval and the claim with their fixed gas limits", async () => {
+    const signer = Wallet.createRandom();
+    const fake = fakeContracts(10n ** 12n, ["approveTransfer", "claim"]);
+    const created = await createConfidentialDeal({ signer, config, amountBaseUnits: "7000000", expiresAt: 1900000000, contractFactory: fake.factory });
+    fake.calls.length = 0;
+    await withdrawNote({ signer, config, note: created.note, prover: vi.fn(async () => ({ proof: "0xclaimproof", publicInputs: [] })), contractFactory: fake.factory });
+    expect(fake.calls.map((c) => c.name)).toEqual(["claimDigest", "approveTransfer", "approveTransfer", "claim", "claim"]);
+    expect(fake.calls[2].args.at(-1)).toEqual({ gasLimit: FALLBACK_GAS.approveTransfer });
+    expect(fake.calls[4].args.at(-1)).toEqual({ gasLimit: FALLBACK_GAS.zkClaim });
   });
 });

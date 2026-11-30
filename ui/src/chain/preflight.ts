@@ -83,15 +83,57 @@ async function blockHeights(provider: WalletProvider, chainId: number, fetchFn: 
 }
 
 /**
- * Some wallets read contracts fine but fail the gas estimate with no revert data. The estimate is the only thing that failed,
- * so the transaction is retried once with a fixed limit. A real revert carries data and is not retried.
+ * Gas limits for a wallet that cannot estimate a call. Each is at least twice the gas the call used when measured, so a limit is
+ * never the reason a transaction fails. On QIE Testnet a transaction is billed at least half its limit, so a generous limit
+ * also costs more (see docs/handoffs/QIE-WALLET-GAS-ESTIMATE-2026-11-30.md).
  */
-export async function sendWithGasFallback<T>(send: (overrides?: { gasLimit: bigint }) => Promise<T>, gasLimit = 120000n): Promise<T> {
+export const FALLBACK_GAS = {
+  approve: 120000n,
+  createDeal: 480000n,
+  grantMandate: 250000n,
+  approveTransfer: 280000n,
+  zkTransfer: 1500000n,
+  zkClaim: 1500000n,
+  mint: 150000n,
+} as const;
+
+export type GasOverrides = { gasLimit: bigint };
+
+/** The gas override as an extra contract argument, or nothing when there is none. */
+export function gasArgs(overrides?: GasOverrides): [GasOverrides] | [] {
+  return overrides ? [overrides] : [];
+}
+
+/** Ethers reports a failed gas estimate with no revert data as CALL_EXCEPTION. A real revert carries data. */
+function isWalletEstimateFailure(err: unknown): boolean {
+  const e = err as { code?: unknown; data?: unknown } | null;
+  return e?.code === "CALL_EXCEPTION" && (e.data === null || e.data === undefined || e.data === "0x");
+}
+
+/** The wallet's own words for an error, without the transaction ethers attaches to it. */
+function walletWords(err: unknown): string {
+  const e = err as { info?: { error?: { message?: unknown } }; shortMessage?: unknown; message?: unknown } | null;
+  const inner = e?.info?.error?.message;
+  if (typeof inner === "string" && inner) return inner;
+  if (typeof e?.shortMessage === "string" && e.shortMessage) return e.shortMessage;
+  return e instanceof Error ? e.message : String(err);
+}
+
+/**
+ * Some wallets cannot estimate a contract call and fail with no revert data. The estimate is the only step that failed, so
+ * the same transaction is sent once more with a fixed gas limit. A real revert carries data and is not retried.
+ */
+export async function sendWithGasFallback<T>(send: (overrides?: GasOverrides) => Promise<T>, fallbackGas: bigint): Promise<T> {
   try {
     return await send();
-  } catch (err) {
-    const e = err as { code?: string; data?: unknown };
-    if (e?.code === "CALL_EXCEPTION" && (e.data === null || e.data === undefined || e.data === "0x")) return send({ gasLimit });
-    throw err;
+  } catch (estimateErr) {
+    if (!isWalletEstimateFailure(estimateErr)) throw estimateErr;
+    try {
+      return await send({ gasLimit: fallbackGas });
+    } catch (retryErr) {
+      throw new Error(
+        `Your wallet could not estimate the gas for this step ("${walletWords(estimateErr)}"). Charta retried with a fixed gas limit, but the wallet failed again ("${walletWords(retryErr)}").`
+      );
+    }
   }
 }

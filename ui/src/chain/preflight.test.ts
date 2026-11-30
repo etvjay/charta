@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { preflight } from "./preflight";
+import { describe, expect, it, vi } from "vitest";
+import { FALLBACK_GAS, gasArgs, preflight, sendWithGasFallback } from "./preflight";
 
 const config = { chainId: 1983, vault: "0x" + "11".repeat(20), token: "0x" + "22".repeat(20) };
 
@@ -45,5 +45,80 @@ describe("preflight", () => {
 
   it("skips the checks for a signer without a provider", async () => {
     await expect(preflight({} as never, config, [{ address: config.token, label: "token" }])).resolves.toBeUndefined();
+  });
+});
+
+describe("sendWithGasFallback", () => {
+  const noEstimate = () =>
+    Object.assign(new Error('missing revert data (action="estimateGas", data=null, reason=null, transaction={ "data": "0xc5d6cb" })'), {
+      code: "CALL_EXCEPTION",
+      data: null,
+      shortMessage: "missing revert data",
+      info: { error: { code: -32603, message: "internal error" } },
+    });
+
+  it("sends once with no gas override when the wallet can estimate", async () => {
+    const send = vi.fn(async () => "0xhash");
+    await expect(sendWithGasFallback(send, 777n)).resolves.toBe("0xhash");
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith();
+  });
+
+  it("retries once with the fixed gas limit when the estimate fails with no revert data", async () => {
+    const send = vi.fn().mockRejectedValueOnce(noEstimate()).mockResolvedValueOnce("0xhash");
+    await expect(sendWithGasFallback(send, 777n)).resolves.toBe("0xhash");
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenNthCalledWith(2, { gasLimit: 777n });
+  });
+
+  it("treats empty revert data the same as missing revert data", async () => {
+    const send = vi.fn().mockRejectedValueOnce(Object.assign(new Error("x"), { code: "CALL_EXCEPTION", data: "0x" })).mockResolvedValueOnce("0xhash");
+    await expect(sendWithGasFallback(send, 1n)).resolves.toBe("0xhash");
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not retry a real revert", async () => {
+    const send = vi.fn().mockRejectedValue(Object.assign(new Error("execution reverted"), { code: "CALL_EXCEPTION", data: "0x08c379a0" }));
+    await expect(sendWithGasFallback(send, 1n)).rejects.toThrow(/execution reverted/);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not retry when the user rejects the wallet prompt", async () => {
+    const send = vi.fn().mockRejectedValue(Object.assign(new Error("user rejected the request"), { code: 4001 }));
+    await expect(sendWithGasFallback(send, 1n)).rejects.toThrow(/user rejected/);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports the wallet's own answers when the retry fails too, without the transaction dump", async () => {
+    const send = vi
+      .fn()
+      .mockRejectedValueOnce(noEstimate())
+      .mockRejectedValueOnce(
+        Object.assign(new Error('could not coalesce error (transaction={"data":"0xc5d6cb"})'), {
+          code: "UNKNOWN_ERROR",
+          info: { error: { code: -32000, message: "insufficient funds for gas * price + value" } },
+        })
+      );
+    const err = (await sendWithGasFallback(send, 1n).catch((e: unknown) => e)) as Error;
+    expect(err).toBeInstanceOf(Error);
+    expect(err.message).toMatch(/internal error/);
+    expect(err.message).toMatch(/insufficient funds for gas \* price \+ value/);
+    expect(err.message).toMatch(/fixed gas limit/);
+    expect(err.message).not.toMatch(/transaction=|action=|0xc5d6cb/);
+  });
+});
+
+describe("gasArgs", () => {
+  it("adds the overrides only when there are some", () => {
+    expect(gasArgs()).toEqual([]);
+    expect(gasArgs({ gasLimit: 5n })).toEqual([{ gasLimit: 5n }]);
+  });
+});
+
+describe("FALLBACK_GAS", () => {
+  // Gas used by each write in the stub-wallet QA run on QIE Testnet (2026-11-30). Each fallback must cover at least twice.
+  const MEASURED = { approve: 46119n, createDeal: 239183n, grantMandate: 122367n, approveTransfer: 135996n, zkTransfer: 504093n, zkClaim: 429653n, mint: 34050n };
+  it.each(Object.keys(MEASURED) as (keyof typeof MEASURED)[])("%s covers at least twice the measured gas", (key) => {
+    expect(FALLBACK_GAS[key]).toBeGreaterThanOrEqual(2n * MEASURED[key]);
   });
 });

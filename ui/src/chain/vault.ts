@@ -1,6 +1,6 @@
 import { Contract, ZeroHash, isAddress, isHexString, type Signer } from "ethers";
 import type { CreateDealResponse } from "../api/client";
-import { preflight, sendWithGasFallback } from "./preflight";
+import { FALLBACK_GAS, gasArgs, preflight, sendWithGasFallback, type GasOverrides } from "./preflight";
 
 export interface ChainConfig {
   chainId: number;
@@ -32,8 +32,8 @@ interface TokenLike {
 }
 interface VaultLike {
   createAndFundDeal(...args: unknown[]): Promise<TxLike>;
-  approveTransfer(dealId: string, legIndex: number, digest: string): Promise<TxLike>;
-  grantMandate(dealId: string, actor: string, legMask: bigint, maxAmount: bigint, expiresAt: number): Promise<TxLike>;
+  approveTransfer(dealId: string, legIndex: number, digest: string, ...overrides: [GasOverrides] | []): Promise<TxLike>;
+  grantMandate(dealId: string, actor: string, legMask: bigint, maxAmount: bigint, expiresAt: number, ...overrides: [GasOverrides] | []): Promise<TxLike>;
 }
 
 interface Common {
@@ -71,18 +71,13 @@ export async function fundDeal({
   let approveTxHash: string | undefined;
   const allowance = await token.allowance(await signer.getAddress(), config.vault);
   if (allowance < total) {
-    const approveTx = await sendWithGasFallback((o) => (o ? token.approve(config.vault, total, o) : token.approve(config.vault, total)));
+    const approveTx = await sendWithGasFallback((o) => token.approve(config.vault, total, ...gasArgs(o)), FALLBACK_GAS.approve);
     await approveTx.wait();
     approveTxHash = approveTx.hash;
   }
-  const fundTx = await vault.createAndFundDeal(
-    deal.dealIdBytes32,
-    deal.dealSalt,
-    deal.dealRoot,
-    total,
-    deal.expiresAt,
-    deal.commitments,
-    deal.legThresholds
+  const fundTx = await sendWithGasFallback(
+    (o) => vault.createAndFundDeal(deal.dealIdBytes32, deal.dealSalt, deal.dealRoot, total, deal.expiresAt, deal.commitments, deal.legThresholds, ...gasArgs(o)),
+    FALLBACK_GAS.createDeal
   );
   await fundTx.wait();
   return { ...(approveTxHash ? { approveTxHash } : {}), fundTxHash: fundTx.hash };
@@ -101,7 +96,7 @@ export async function approveTransfer({
     throw new Error("The transfer digest must be a non-zero 32-byte hex value.");
   }
   const vault = contractFactory(config.vault, VAULT_ABI, signer) as VaultLike;
-  const tx = await vault.approveTransfer(dealIdBytes32, legIndex, transferDigest);
+  const tx = await sendWithGasFallback((o) => vault.approveTransfer(dealIdBytes32, legIndex, transferDigest, ...gasArgs(o)), FALLBACK_GAS.approveTransfer);
   await tx.wait();
   return { txHash: tx.hash };
 }
@@ -126,7 +121,10 @@ export async function grantMandate({
   await preflight(signer, config, [{ address: config.vault, label: "Charta vault" }]);
   if (!isAddress(holder)) throw new Error("The mandate holder must be a valid address.");
   const vault = contractFactory(config.vault, VAULT_ABI, signer) as VaultLike;
-  const tx = await vault.grantMandate(dealIdBytes32, holder, 1n << BigInt(legIndex), BigInt(maxAmountBaseUnits), expiresAt);
+  const tx = await sendWithGasFallback(
+    (o) => vault.grantMandate(dealIdBytes32, holder, 1n << BigInt(legIndex), BigInt(maxAmountBaseUnits), expiresAt, ...gasArgs(o)),
+    FALLBACK_GAS.grantMandate
+  );
   await tx.wait();
   return { txHash: tx.hash };
 }
