@@ -9,7 +9,7 @@
 
 ## Command Executed
 ```bash
-cd /home/ubuntu/qie && node scripts/testnet-e2e.mjs
+cd <repo> && node scripts/testnet-e2e.mjs
 ```
 
 ## Live Testnet (`1983`) Transaction Evidence

@@ -13,6 +13,6 @@
 - [`scripts/demo-joinsplit-e2e.mjs`](../../scripts/demo-joinsplit-e2e.mjs) — Live Anvil E2E proving `10,000 -> 6,000 + 4,000`, emitting `EncryptedNoteCreated` with zero ERC-20 `Transfer` logs, and decrypting as subcontractor.
 
 ## 2. Evidence Executed
-- `cd /home/ubuntu/qie/contracts && forge test --match-path test/ConfidentialDealVault.t.sol -vv` → **14 passed, 0 failed**.
-- `cd /home/ubuntu/qie/api && npm test && npm run typecheck && npm run build` → **10 passed (10)** across 3 test files.
-- `cd /home/ubuntu/qie && node scripts/demo-joinsplit-e2e.mjs` → Exit `0` (`729–774 ms` Groth16 proof, `0` ERC-20 `Transfer` logs, `6000000000` decrypted from on-chain event).
+- `cd <repo>/contracts && forge test --match-path test/ConfidentialDealVault.t.sol -vv` → **14 passed, 0 failed**.
+- `cd <repo>/api && npm test && npm run typecheck && npm run build` → **10 passed (10)** across 3 test files.
+- `cd <repo> && node scripts/demo-joinsplit-e2e.mjs` → Exit `0` (`729–774 ms` Groth16 proof, `0` ERC-20 `Transfer` logs, `6000000000` decrypted from on-chain event).

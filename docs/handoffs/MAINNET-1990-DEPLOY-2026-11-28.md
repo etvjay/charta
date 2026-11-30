@@ -6,7 +6,7 @@
 - **Settlement token:** the official QUSDC `0x3F43DA82eC9A4f5285F10FaF1F26EcA7319E5DA5` (6 decimals). No mock is deployed on 1990.
 - **Compiler:** solc `0.8.24`, `evm_version = "paris"`, optimizer runs `200`
 - **Command (from `contracts/`):** `forge script script/DeployQIE.s.sol:DeployQIE --rpc-url https://rpc1mainnet.qie.digital --account qie-deployer --password-file <password file> --broadcast`
-- **Broadcast backup:** `/home/ubuntu/broadcast-backups/mainnet-1990-2026-11-28`
+- **Broadcast backup:** `~/broadcast-backups/mainnet-1990-2026-11-28`
 
 ## Deployed Contracts
 

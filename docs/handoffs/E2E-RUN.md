@@ -5,7 +5,7 @@
 
 ## Command Executed
 ```bash
-cd /home/ubuntu/qie && NODE_PATH=/home/ubuntu/qie/api/node_modules node scripts/demo-e2e.mjs
+cd <repo> && NODE_PATH=<repo>/api/node_modules node scripts/demo-e2e.mjs
 ```
 
 ## Observed Output

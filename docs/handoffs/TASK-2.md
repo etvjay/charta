@@ -17,5 +17,5 @@
 - `RT-003` (SUGGESTION): `grantMandate` rejects `maxAmount < previousSpent`.
 
 ## 3. Evidence Executed
-- `cd /home/ubuntu/qie/contracts && forge test -vv` → Exit `0`; `12 passed; 0 failed; 0 skipped`.
+- `cd <repo>/contracts && forge test -vv` → Exit `0`; `12 passed; 0 failed; 0 skipped`.
 - `forge inspect ConfidentialDealVault assembly | grep -i push0` → 0 matches (`NO_PUSH0`).

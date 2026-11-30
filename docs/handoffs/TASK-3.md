@@ -10,7 +10,7 @@
 - [`contracts/test/ConfidentialDealVault.invariant.t.sol`](../../contracts/test/ConfidentialDealVault.invariant.t.sol) — Stateful invariants `invariant_ValueConservation`, `invariant_NullifierNeverDoubleSpent`, `invariant_RevokedMandateNeverSettles`.
 
 ## 2. Evidence Executed
-- `cd /home/ubuntu/qie/contracts && forge test -vvv` → Exit `0`; **15 passed, 0 failed, 0 skipped** (12 unit/red-team + 3 invariant suites × 256 runs × 128,000 calls = 384,000 total fuzz calls).
+- `cd <repo>/contracts && forge test -vvv` → Exit `0`; **15 passed, 0 failed, 0 skipped** (12 unit/red-team + 3 invariant suites × 256 runs × 128,000 calls = 384,000 total fuzz calls).
 - `forge inspect ConfidentialDealVault deployedBytecode | xargs -I{} cast disassemble {} | grep -i push0` → 0 executable `PUSH0` opcodes.
 
 ## 3. Reviewer Suggestions Noted

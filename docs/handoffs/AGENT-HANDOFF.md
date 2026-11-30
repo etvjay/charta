@@ -1,7 +1,7 @@
 # Charta — Full Agent Handoff Document
 
 **Date:** 2026-11-28  
-**Repo:** `/home/ubuntu/qie` (`master` branch; local commits only, nothing pushed; HEAD before the 2026-11-28 hardening work was `265dfad`)  
+**Repo:** `<repo>` (`master` branch; local commits only, nothing pushed; HEAD before the 2026-11-28 hardening work was `265dfad`)  
 **Product Name:** **Charta** — *Confidential Multiparty Deal Settlement on QIE*  
 **Subtitle:** *Confidential multiparty deal sheets on one shared transaction.*  
 **Target Event:** QIE Hackathon 3.0 (Mainnet Edition) — Deadline **23:59 CET, Nov 30, 2026**  
@@ -11,17 +11,17 @@
 
 ## 1. Mandatory Rules & User Constraints (READ FIRST)
 
-1. **Superpowers Workflow Gate (`/home/ubuntu/.gemini/GEMINI.md`):**
-   - Always read and follow `/home/ubuntu/.gemini/config/plugins/superpowers/skills/using-superpowers/SKILL.md` first.
+1. **Superpowers Workflow Gate (`~/.gemini/GEMINI.md`):**
+   - Always read and follow `~/.gemini/config/plugins/superpowers/skills/using-superpowers/SKILL.md` first.
    - Apply `test-driven-development` (RED -> watch fail -> minimal GREEN) for new features/bugfixes, `systematic-debugging` for bugs/failures, `writing-plans`/`executing-plans` for multi-step work, and `verification-before-completion` (run full verification command **after** final edit) before claiming anything passes.
-2. **Project Environment Rules (`/home/ubuntu/qie/SKILL.md`):**
+2. **Project Environment Rules (`<repo>/SKILL.md`):**
    - **Solidity:** Pin `solc 0.8.24` and `evm_version = "paris"` (**NO `PUSH0`** — QIE V3 reverts on Shanghai+ `PUSH0`).
    - **QUSDC (Mainnet `1990`):** `0x3F43DA82eC9A4f5285F10FaF1F26EcA7319E5DA5`, **`6` decimals** (`1 QUSDC = 1_000_000`). **No EIP-2612 `permit`** — always use standard `approve` + `transferFrom`.
    - **Gas / Fees:** Always use dynamic EIP-1559 Type-2 fee estimation; never hardcode Testnet gas (`7` wei) onto Mainnet (`1+ gwei`).
    - **RPCs:**
      - Mainnet (`1990`): `https://rpc1mainnet.qie.digital` (fallbacks `rpc2mainnet`..`rpc5mainnet`) · Blockscout `https://mainnet.qie.digital/api/`
      - Testnet (`1983`): `https://rpc4testnet.qie.digital` (`rpc1testnet` timed out previously; fallbacks `rpc2/3/5/6testnet`) · Blockscout `https://testnet.qie.digital/api/`
-   - **UI Constraint:** User explicitly instructed **"dont touch ui"** — do **not** edit `/home/ubuntu/qie/ui/` unless the user explicitly asks to wire or modify the frontend.
+   - **UI Constraint:** User explicitly instructed **"dont touch ui"** — do **not** edit `<repo>/ui/` unless the user explicitly asks to wire or modify the frontend.
    - **Red-Team Review Gate:** Use `qie-redteam-reviewer` (`skills/qie-redteam-reviewer/SKILL.md`) before committing significant changes, and record handoffs in `docs/handoffs/`.
    - **Secrets Hygiene:** Never print or commit private keys or keystore passwords.
 
@@ -42,7 +42,7 @@
   - `joinsplit.circom` -> `JoinSplitPlonkVerifier.sol` / `JoinSplitVerifierAdapter.sol`
   - Local artifacts in `circuits/build/` (only the verification keys and verifiers are in git): PLONK keys `joinsplit_plonk.zkey` and `deal_claim_plonk.zkey`, witness generators in `joinsplit_js/` and `deal_claim_js/`, and the historical Groth16 `*_final.zkey` files.
 - **Trusted setup:** PLONK keys come from the public PSE Perpetual Powers of Tau (`circuits/build/ppot_0080_15.ptau`, sha256 `4a8eb5a754ed4710d6ad603c2e1a89c72325a448e4474f8694d2c71c7c272f3d`). snarkjs transcript verification passed (`Powers of Tau Ok!`). PLONK needs no circuit-specific ceremony, so the earlier single-operator Groth16 phase 2 is off the live path.
-- **Verification:** `cd /home/ubuntu/qie/contracts && forge test` (default profile) -> **73/73 passing**: ApprovalBinding 12, ConfidentialDealVault 14, Hardening 14, PlonkVerifiers 14, RedTeamFixes 16 (70 unit), and invariants 3 (`invariant_ValueConservation`, `invariant_NullifierNeverDoubleSpent`, `invariant_RevokedMandateNeverSettles`). `forge build --sizes`: ConfidentialDealVault runtime 12,614 bytes (limit 24,576); DealClaimPlonkVerifier 6,910; JoinSplitPlonkVerifier 7,140. No `PUSH0` in any of the three.
+- **Verification:** `cd <repo>/contracts && forge test` (default profile) -> **73/73 passing**: ApprovalBinding 12, ConfidentialDealVault 14, Hardening 14, PlonkVerifiers 14, RedTeamFixes 16 (70 unit), and invariants 3 (`invariant_ValueConservation`, `invariant_NullifierNeverDoubleSpent`, `invariant_RevokedMandateNeverSettles`). `forge build --sizes`: ConfidentialDealVault runtime 12,614 bytes (limit 24,576); DealClaimPlonkVerifier 6,910; JoinSplitPlonkVerifier 7,140. No `PUSH0` in any of the three.
 
 ### B. Live QIE Testnet (`1983`) Deployment & Proofs
 - **Current deployment (second 2026-11-28 redeploy).** Full record: [`TESTNET-1983-REDEPLOY-2026-11-28-2.md`](TESTNET-1983-REDEPLOY-2026-11-28-2.md). The first 2026-11-28 deployment is superseded (see below).
@@ -57,7 +57,7 @@
   - `scripts/testnet-e2e.mjs`: relayed claim `0xcc01e909ff3baaafab9202672a0832264fe3b1a128a790f86a7f24d9863d7433`; PLONK ZK claim `0xd19101e0e7c6c05c997296f263ff988cfb8ef8563b96ffb5d2f6475ea7af4769`.
   - `scripts/testnet-joinsplit-e2e.mjs`: JoinSplit `0x0a7b38157281b6e689b2fe71f58c24642ad982c0c3e702a56646959e4bbd4412` (0 ERC-20 `Transfer` logs; the subcontractor decrypts 6,000.000000 QUSDC).
   - Cross-party isolation: `freight.qie` reading the leg 0 receipt returns HTTP 403; an outsider `GET /api/deals/:id/view` returns HTTP 404.
-- **Deployer:** `0xfE12519c292C6Cdb7b9f22E49987e82B5CCb1303`, keystore `/home/ubuntu/.foundry/keystores/qie-deployer`, password file `/home/ubuntu/.foundry/.qie-deployer-pass` (never printed or committed). Balance: 1.444 QIE on 1983 after the second redeploy and its flows; **0 QIE on 1990** (checked 2026-11-28).
+- **Deployer:** `0xfE12519c292C6Cdb7b9f22E49987e82B5CCb1303`, keystore `~/.foundry/keystores/qie-deployer`, password file `~/.foundry/.qie-deployer-pass` (never printed or committed). Balance: 1.444 QIE on 1983 after the second redeploy and its flows; **0 QIE on 1990** (checked 2026-11-28).
 - **Superseded (do not use):** the first 2026-11-28 deployment (vault `0xF72c9FaFabb8874269040FBb59b69FA685Eca365`), the 2026-11-26 redeploy (vault `0x7D98B5AC2C8E7aFeE66A73034F64a2Eb85EEFcd8`, MockQUSDC `0x4eB9Ad93f84Fd37f75D2dEf3b3C7B64192978A09`) and the first deployment (vault `0xcF3b8e9B837D4dDb49eBC0f5aFD2597f0a4f5097`). Their records are kept as history.
 
 ### C. Business & Compliance API (`api/`)
@@ -72,13 +72,13 @@
   - `api/src/services/chainSyncService.ts`, `adapters/evmRelayerAdapter.ts`, `services/webhookService.ts`: Atomic event reconciliation (`pollVaultEvents` aligned to exact `IConfidentialDealVault` ABI), gasless relayer (`/relay-claim`; `/joinsplit` returns `409` for API-created deals, because the relay is off and API legs use keccak256 commitments that the JoinSplit circuit cannot prove), SSRF-hardened HMAC-SHA256 webhooks (`POST/GET/DELETE /api/webhooks`).
   - `api/src/middleware/x402.ts`: Opt-in HTTP `402` pay-per-deal endpoint (`POST /api/x402/deals`). It is off unless `x402Config` is set, and the shipped server does not set it, so the route returns 503 with `StaticX402Verifier`, `EvmX402Verifier` (EIP-191 payer signature + QUSDC `Transfer` log check), and `x402_payments` replay table. Leg errors return only `400 Invalid deal legs`, and the payment is released for reuse.
   - `api/src/routes/openapi.ts` (`/openapi.json`, `/docs`) & `api/src/db/client.ts` and `api/src/db/migrations.ts` (SQLite and Postgres clients, schema migrations).
-- **Verification:** `cd /home/ubuntu/qie/api && npm test && npm run typecheck && npm run build` -> **34 test files: 356/356 tests on SQLite; `npm run test:pg` (embedded PostgreSQL) 34 files, 363/363; typecheck and build exit 0**.
+- **Verification:** `cd <repo>/api && npm test && npm run typecheck && npm run build` -> **34 test files: 356/356 tests on SQLite; `npm run test:pg` (embedded PostgreSQL) 34 files, 363/363; typecheck and build exit 0**.
 
 ### D. SDK (`sdk/` — `charta-sdk`) & MCP Server (`mcp/` — `@charta/mcp-server`)
 - **`sdk/` (`charta-sdk`):** `ChartaClient` (`QieDealClient` alias), `encryptEnvelope`/`decryptEnvelope` (ECDH + AES-256-GCM), `deriveStealthPrivateKey`, `verifyMerkleProof`, `verifyWebhookSignature`, `createDealWithX402`.
-  - **Verification:** `cd /home/ubuntu/qie/sdk && npm test && npm run typecheck && npm run build` -> **3 test files: 18/18 tests passing; typecheck (both tsconfigs) and build exit 0**.
+  - **Verification:** `cd <repo>/sdk && npm test && npm run typecheck && npm run build` -> **3 test files: 18/18 tests passing; typecheck (both tsconfigs) and build exit 0**.
 - **`mcp/` (`@charta/mcp-server`):** Stdio JSON-RPC 2.0 MCP server exposing 10 Charta tools (`charta_establish_business`, `charta_resolve_qie_id`, `charta_create_deal`, `charta_list_deals`, `charta_get_deal`, `charta_get_scoped_view`, `charta_get_receipt`, `charta_ingest_pain001`, `charta_compliance_report`, `charta_qiedex_quote`).
-  - **Verification:** `cd /home/ubuntu/qie/mcp && npm test && npm run typecheck && npm run build` -> **2 test files: 5/5 tests passing; typecheck and build exit 0**.
+  - **Verification:** `cd <repo>/mcp && npm test && npm run typecheck && npm run build` -> **2 test files: 5/5 tests passing; typecheck and build exit 0**.
 - **Docs:** `PRODUCT.md`, `README.md`, `docs/DEVELOPER-GUIDE.md`, `docs/COMPLIANCE-ARCHITECTURE.md`, and `docs/handoffs/*.md`.
 
 ---
@@ -107,11 +107,11 @@
 
 ## 4. One-Line Whole-Repo Verification Command
 ```bash
-cd /home/ubuntu/qie/contracts && forge test \
-  && cd /home/ubuntu/qie/api && npm test && npm run typecheck && npm run build \
-  && cd /home/ubuntu/qie/sdk && npm test && npm run typecheck && npm run build \
-  && cd /home/ubuntu/qie/mcp && npm test && npm run typecheck && npm run build \
-  && cd /home/ubuntu/qie/ui && npm run build
+cd <repo>/contracts && forge test \
+  && cd <repo>/api && npm test && npm run typecheck && npm run build \
+  && cd <repo>/sdk && npm test && npm run typecheck && npm run build \
+  && cd <repo>/mcp && npm test && npm run typecheck && npm run build \
+  && cd <repo>/ui && npm run build
 ```
 
 ---

@@ -15,7 +15,7 @@
 - `JoinSplitVerifierAdapter`: `0xCF2ef4cCf3Cf788EfaA30222Cbc2D0Bec14d9a00`
 
 ## Live Testnet (`1983`) JoinSplit + AES-256-GCM Encrypted Transfer Evidence
-- **Command:** `cd /home/ubuntu/qie && node scripts/testnet-joinsplit-e2e.mjs` (Exit `0`)
+- **Command:** `cd <repo> && node scripts/testnet-joinsplit-e2e.mjs` (Exit `0`)
 - **Funded Deal Tx:** [`0xba06f8d7f9cc2663df7d2cbadb1b05454ae841865c0b47252508515893f41ad5`](https://testnet.qie.digital/tx/0xba06f8d7f9cc2663df7d2cbadb1b05454ae841865c0b47252508515893f41ad5)
 - **Live JoinSplit Tx:** [`0x278c9bd59069acd6c35e18811a76c8adcba99058db3a8195dbffc3108091d1bb`](https://testnet.qie.digital/tx/0x278c9bd59069acd6c35e18811a76c8adcba99058db3a8195dbffc3108091d1bb)
 - **ERC-20 `Transfer` logs in JoinSplit tx:** `0`

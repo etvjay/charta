@@ -18,4 +18,4 @@
 - `RT-004`–`RT-006`: `NaN`/string price-impact guards, clean QIE Pass body, XML control-char stripping.
 
 ## 3. Evidence Executed
-- `cd /home/ubuntu/qie/api && npm test && npm run typecheck && npm run build` → Exit `0`; **9 passed (9)** across 2 test files; `tsc --noEmit` & `tsc` 0 errors.
+- `cd <repo>/api && npm test && npm run typecheck && npm run build` → Exit `0`; **9 passed (9)** across 2 test files; `tsc --noEmit` & `tsc` 0 errors.

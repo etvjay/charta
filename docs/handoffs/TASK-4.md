@@ -22,4 +22,4 @@
 - `RT-005` (SUGGESTION): Added tests for `1e18` rejection, `OBSERVER` redaction, expired timestamp, nonce replay, and cross-caller idempotency.
 
 ## 3. Evidence Executed
-- `cd /home/ubuntu/qie/api && npm test && npm run typecheck` → Exit `0`; `5 passed (5)` in `test/scopedView.test.ts`; `tsc --noEmit` 0 errors.
+- `cd <repo>/api && npm test && npm run typecheck` → Exit `0`; `5 passed (5)` in `test/scopedView.test.ts`; `tsc --noEmit` 0 errors.

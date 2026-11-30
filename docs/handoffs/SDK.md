@@ -7,7 +7,7 @@
 - Tests: `sdk/test/unit.test.ts` covers the deal id vector, salt generation, PLONK word order, signing over the exact body bytes, and `dealSalt` passthrough. `sdk/test/sdk.test.ts` derives the dealId with `computeDealId`.
 
 ## Summary of Changes
-Created `/home/ubuntu/qie/sdk/` (`@qie/scoped-deal-sdk`) providing a typed Node/TypeScript client and cryptographic helpers for enterprise ERPs and counterparty integrations:
+Created `<repo>/sdk/` (`@qie/scoped-deal-sdk`) providing a typed Node/TypeScript client and cryptographic helpers for enterprise ERPs and counterparty integrations:
 
 - `sdk/src/client.ts`: `QieDealClient` with automatic dual-factor auth header signing (`x-api-key`, `x-wallet-address`, `x-wallet-signature`, `x-auth-timestamp`, `x-auth-nonce` via any `ethers` `Signer`) and typed `QieApiError`:
   - Deals & ISO 20022: `createDeal`, `createDealFromPain001`, `listDeals`, `getScopedView`, `getReceipt`, `getReceiptCamt054Xml`

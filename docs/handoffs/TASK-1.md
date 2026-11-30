@@ -12,7 +12,7 @@
 - [`contracts/test/ConfidentialDealVault.t.sol`](../../contracts/test/ConfidentialDealVault.t.sol) — 3 core unit tests.
 
 ## 2. Evidence Executed
-- `cd /home/ubuntu/qie/contracts && forge test -vv` → Exit `0`; `3 passed; 0 failed; 0 skipped`.
+- `cd <repo>/contracts && forge test -vv` → Exit `0`; `3 passed; 0 failed; 0 skipped`.
 - `forge inspect ConfidentialDealVault assembly | grep -i push0` & `MockQUSDC` → `NO_PUSH0`.
 - `forge inspect ConfidentialDealVault metadata` → `0.8.24`, `paris`, `optimizer: True, runs: 200`.
 

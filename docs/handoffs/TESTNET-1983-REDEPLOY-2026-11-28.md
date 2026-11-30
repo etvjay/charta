@@ -3,7 +3,7 @@
 > **Superseded on 2026-11-28** by [`TESTNET-1983-REDEPLOY-2026-11-28-2.md`](TESTNET-1983-REDEPLOY-2026-11-28-2.md), which is the current deployment. This record covers the first 2026-11-28 deployment (vault `0xF72c9FaFabb8874269040FBb59b69FA685Eca365`), and its contracts stay on chain. The Testnet records from 2026-11-26 (`TESTNET-1983-DEPLOY.md`, `TESTNET-1983-JOINSPLIT.md`, `TESTNET-1983-E2E.md`) are also history.
 
 **Network:** QIE Testnet (`chainId: 1983`, RPC `https://rpc4testnet.qie.digital`, explorer `https://testnet.qie.digital`)
-**Deployer:** `0xfE12519c292C6Cdb7b9f22E49987e82B5CCb1303` (keystore `/home/ubuntu/.foundry/keystores/qie-deployer`; the password file is never printed or committed)
+**Deployer:** `0xfE12519c292C6Cdb7b9f22E49987e82B5CCb1303` (keystore `~/.foundry/keystores/qie-deployer`; the password file is never printed or committed)
 **Deploy script:** `contracts/script/DeployQIE.s.sol` (chain guard: chain `1983` uses `MockQUSDC`)
 **Compiler:** solc `0.8.24`, `evm_version = "paris"` (no `PUSH0`), optimizer runs `200`
 

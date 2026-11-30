@@ -13,5 +13,5 @@
 - `RT-002` / `RT-003` (SUGGESTION): Added `walletNotice` on `!provider` in `handleSwitch` and `formatWalletError`.
 
 ## 3. Evidence Executed
-- `cd /home/ubuntu/qie/ui && npm run build` → Exit `0` (`tsc -b && vite build`, `1.55s`).
+- `cd <repo>/ui && npm run build` → Exit `0` (`tsc -b && vite build`, `1.55s`).
 - `npx tsc --noEmit` → Exit `0`.

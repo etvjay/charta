@@ -3,11 +3,11 @@
 > **Current deployment.** This record replaces [`TESTNET-1983-REDEPLOY-2026-11-28.md`](TESTNET-1983-REDEPLOY-2026-11-28.md), the first 2026-11-28 deployment, which is now superseded. Blockscout verification is **pending**: the explorer does not yet index this deployment's creation blocks, so no source is published.
 
 - **Network:** QIE Testnet (`chainId: 1983`, RPC `https://rpc4testnet.qie.digital`, explorer `https://testnet.qie.digital`)
-- **Deployer:** `0xfE12519c292C6Cdb7b9f22E49987e82B5CCb1303` (keystore `/home/ubuntu/.foundry/keystores/qie-deployer`; the password file is never printed or committed)
+- **Deployer:** `0xfE12519c292C6Cdb7b9f22E49987e82B5CCb1303` (keystore `~/.foundry/keystores/qie-deployer`; the password file is never printed or committed)
 - **Deploy script:** `contracts/script/DeployQIE.s.sol` (chain guard: chain `1983` uses `MockQUSDC`)
 - **Compiler:** solc `0.8.24`, `evm_version = "paris"` (no `PUSH0`), optimizer runs `200`
 - **Command (from `contracts/`):** `forge script script/DeployQIE.s.sol:DeployQIE --rpc-url https://rpc4testnet.qie.digital --account qie-deployer --password-file <password file> --broadcast`
-- **Previous broadcast:** backed up to `/home/ubuntu/broadcast-backups/1983-before-redeploy-20261128T175431Z` (the first 2026-11-28 deployment).
+- **Previous broadcast:** backed up to `~/broadcast-backups/1983-before-redeploy-20261128T175431Z` (the first 2026-11-28 deployment).
 
 ## Deployed Contracts
 
