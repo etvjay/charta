@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Wallet, TypedDataEncoder, id, verifyTypedData, ZeroHash } from "ethers";
-import { approveTransfer, fundDeal, grantMandate, signClaim, CLAIM_TYPES } from "./vault";
+import { approveTransfer, fundDeal, grantMandate, revokeMandate, signClaim, CLAIM_TYPES } from "./vault";
 import { FALLBACK_GAS } from "./preflight";
 
 const cfg = { chainId: 1983, vault: "0x" + "aa".repeat(20), token: "0x" + "bb".repeat(20) };
@@ -33,6 +33,7 @@ function fakeContracts() {
     createAndFundDeal: vi.fn(async (...a: unknown[]) => { calls.push("fund"); void a; return receipt("0xfund"); }),
     approveTransfer: vi.fn(async () => receipt("0xapproved")),
     grantMandate: vi.fn(async () => receipt("0xmandate")),
+    revokeMandate: vi.fn(async () => receipt("0xrevoked")),
   };
   const contractFactory = vi.fn((address: string) => (address === cfg.token ? token : vaultC));
   return { calls, token, vaultC, contractFactory };
@@ -187,5 +188,15 @@ describe("other vault writes when the wallet cannot estimate gas", () => {
     const out = await approveTransfer({ signer: fakeSigner, config: cfg, dealIdBytes32: deal.dealIdBytes32, legIndex: 1, transferDigest: digest, contractFactory: f.contractFactory as never });
     expect(f.vaultC.approveTransfer).toHaveBeenLastCalledWith(deal.dealIdBytes32, 1, digest, { gasLimit: FALLBACK_GAS.approveTransfer });
     expect(out).toEqual({ txHash: "0xapproved" });
+  });
+
+  it("retries revokeMandate with its fixed gas limit", async () => {
+    const f = fakeContracts();
+    f.vaultC.revokeMandate.mockRejectedValueOnce(noData());
+    const holder = "0x" + "dd".repeat(20);
+    const out = await revokeMandate({ signer: fakeSigner, config: cfg, dealIdBytes32: deal.dealIdBytes32, holder, contractFactory: f.contractFactory as never });
+    expect(f.vaultC.revokeMandate).toHaveBeenCalledTimes(2);
+    expect(f.vaultC.revokeMandate).toHaveBeenLastCalledWith(deal.dealIdBytes32, holder, { gasLimit: FALLBACK_GAS.revokeMandate });
+    expect(out).toEqual({ txHash: "0xrevoked" });
   });
 });

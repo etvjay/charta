@@ -12,7 +12,7 @@ export interface ChainConfig {
   noteKeyRegistry?: string;
 }
 
-type ContractFactory = (address: string, abi: readonly string[], signer: Signer) => unknown;
+export type ContractFactory = (address: string, abi: readonly string[], signer: Signer) => unknown;
 const defaultFactory: ContractFactory = (address, abi, signer) => new Contract(address, abi, signer);
 
 const TOKEN_ABI = [
@@ -24,6 +24,7 @@ const VAULT_ABI = [
   "function createAndFundDeal(bytes32 dealId, bytes32 dealSalt, bytes32 dealRoot, uint256 totalAmount, uint64 expiresAt, bytes32[] commitments, uint8[] legThresholds)",
   "function approveTransfer(bytes32 dealId, uint8 legIndex, bytes32 transferDigest)",
   "function grantMandate(bytes32 dealId, address actor, uint256 legMask, uint256 maxAmount, uint64 expiresAt)",
+  "function revokeMandate(bytes32 dealId, address actor)",
 ] as const;
 
 interface TxLike {
@@ -38,6 +39,7 @@ interface VaultLike {
   createAndFundDeal(...args: unknown[]): Promise<TxLike>;
   approveTransfer(dealId: string, legIndex: number, digest: string, ...overrides: [GasOverrides] | []): Promise<TxLike>;
   grantMandate(dealId: string, actor: string, legMask: bigint, maxAmount: bigint, expiresAt: number, ...overrides: [GasOverrides] | []): Promise<TxLike>;
+  revokeMandate(dealId: string, actor: string, ...overrides: [GasOverrides] | []): Promise<TxLike>;
 }
 
 interface Common {
@@ -145,6 +147,28 @@ export async function grantMandate({
     (o) => vault.grantMandate(...grantArgs, ...gasArgs(o)),
     FALLBACK_GAS.grantMandate,
     officialFit(config.chainId, owner, config.vault, VAULT_ABI, "grantMandate", grantArgs)
+  );
+  await tx.wait();
+  return { txHash: tx.hash };
+}
+
+/** Originator only. Ends `holder`'s authority over the deal. Notes already sent stay on chain, but they cannot be claimed until the mandate is granted again. */
+export async function revokeMandate({
+  signer,
+  config,
+  dealIdBytes32,
+  holder,
+  contractFactory = defaultFactory,
+}: Common & { dealIdBytes32: string; holder: string }): Promise<{ txHash: string }> {
+  await preflight(signer, config, [{ address: config.vault, label: "Charta vault" }]);
+  if (!isAddress(holder)) throw new Error("The mandate holder must be a valid address.");
+  const vault = contractFactory(config.vault, VAULT_ABI, signer) as VaultLike;
+  const owner = await signer.getAddress();
+  const revokeArgs = [dealIdBytes32, holder] as const;
+  const tx = await sendWithGasFallback(
+    (o) => vault.revokeMandate(...revokeArgs, ...gasArgs(o)),
+    FALLBACK_GAS.revokeMandate,
+    officialFit(config.chainId, owner, config.vault, VAULT_ABI, "revokeMandate", revokeArgs)
   );
   await tx.wait();
   return { txHash: tx.hash };
