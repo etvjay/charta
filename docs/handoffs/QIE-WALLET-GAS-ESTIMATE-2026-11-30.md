@@ -29,69 +29,80 @@ So the failing estimate is the wallet's own call, not the chain, the token, or a
 
 ## Change
 
-- Seven kinds of wallet write retry once with a fixed gas limit when the wallet's estimate fails with no revert data: approve, create and fund deal, grant mandate, approve transfer (two per flow), transfer with proof, claim with proof, and test QUSDC mint.
-- Real reverts (which carry data) and rejections in the wallet are not retried.
-- If the retry also fails, the error quotes the wallet's answer to both attempts and drops the calldata.
-- Each fixed limit is at least twice the gas measured on QIE Testnet. The guard is `FALLBACK_GAS` in `ui/src/chain/preflight.ts`, tested in `ui/src/chain/preflight.test.ts`.
+Commits 8b9a8aa (fixed fallback limits) and 6aba0c1 (fallback limit sized per call from the RPC).
 
-| Write | Gas measured on QIE Testnet | Fallback limit |
-|---|---|---|
-| approve | 46,119 | 120,000 |
-| create and fund deal | 239,183 | 480,000 |
-| grant mandate | 122,367 | 250,000 |
-| approve transfer | 135,996 | 280,000 |
-| transfer with proof | 504,093 | 1,500,000 |
-| claim with proof | 429,653 | 1,500,000 |
-| test QUSDC mint | 34,050 | 150,000 |
+- Seven kinds of wallet write retry once when the wallet's estimate fails with no revert data: approve, create and fund deal, grant mandate, approve transfer (two per flow), transfer with proof, claim with proof, and test QUSDC mint.
+- Real reverts (which carry data) and rejections in the wallet are not retried.
+- The retry's gas limit is twice the gas that QIE's official RPC estimates for that same call. Charta asks the RPC, not the wallet, so this works whatever the wallet can estimate. The request goes from the browser to https://rpc4testnet.qie.digital/ on testnet or https://rpc1mainnet.qie.digital/ on mainnet before the transaction is sent. It carries the same calldata the transaction will have, which is public once sent.
+- If the RPC cannot answer, the retry uses a fixed limit from `FALLBACK_GAS` in `ui/src/chain/preflight.ts`. Each fixed limit is at least twice the gas measured for that write on QIE Testnet. The first fixed limits were higher.
+- If the retry also fails, the error quotes the wallet's answer to both attempts and drops the calldata.
+
+| Write | Gas measured on QIE Testnet | First fixed limit | Fixed limit now (used only if the RPC cannot answer) |
+|---|---|---|---|
+| approve | 46,119 | 120,000 | 100,000 |
+| create and fund deal | 239,183 | 480,000 | 480,000 |
+| grant mandate | 122,367 | 250,000 | 250,000 |
+| approve transfer | 135,996 | 280,000 | 280,000 |
+| transfer with proof | 504,093 | 1,500,000 | 1,020,000 |
+| claim with proof | 429,653 | 1,500,000 | 870,000 |
+| test QUSDC mint | 34,050 | 150,000 | 70,000 |
+
+The guard for the fixed limits is a test in `ui/src/chain/preflight.test.ts`. The UI suite passes 197 of 197 tests across 18 files, and the build is clean.
 
 ## Stub-wallet QA on the hosted site
 
 The stub wallet makes `eth_estimateGas` fail with code -32603 for every contract call. It reproduces the symptom. It does not show QIE Wallet's internals.
 
-Four runs on 2026-11-30. Each run funds a deal (approve, create, grant), splits and sends a note, and withdraws to tokens. Run B also minted 100 test QUSDC first.
+Four runs on 2026-11-30, after commit 6aba0c1. Each run funds a deal (approve, create, grant), splits and sends a note, and withdraws to tokens: seven wallet sends. The runs used a headless browser with `FULL=1`.
 
-| Run | Site | Stub wallet | Estimates failed | Sends with a fixed limit | Result |
+| Run | Site | Stub wallet | Estimates failed | Gas limit on each send | Result |
 |---|---|---|---|---|---|
-| A | charta.pages.dev | estimates work | 0 of 7 | 0 of 7 | all pass |
-| B | charta.pages.dev | every contract call estimate fails | 8 of 8 | 8 of 8 | all pass |
-| C | charta.pages.dev | estimates fail, and sends without a gas limit are refused | 7 of 7 | 7 of 7 | all pass |
-| D | charta-eight.vercel.app | every contract call estimate fails | 7 of 7 | 7 of 7 | all pass |
+| A | charta.pages.dev | estimates work | 0 of 7 | the wallet's own estimate | all pass |
+| B | charta.pages.dev | every contract call estimate fails | 7 of 7 | 2 times the RPC estimate | all pass |
+| C | charta.pages.dev | estimates fail, and sends without a gas limit are refused | 7 of 7 | 2 times the RPC estimate | all pass |
+| D | charta-eight.vercel.app | every contract call estimate fails | 7 of 7 | 2 times the RPC estimate | all pass |
 
-All 41 QA transactions in the last 300 blocks of QIE Testnet have status 1. The check was read-only, against https://rpc4testnet.qie.digital/.
+Checked on the chain, read-only, over the block range of each run: all 28 QA transactions have status 1, and each one's gas limit equals the limit the stub recorded for it. No run had page errors.
+
+The earlier round, with fixed limits only (commit 8b9a8aa), also passed all four runs.
+
+The test mint from the page was not needed in these runs, because the account already held enough test QUSDC. The mint path is covered by unit tests only.
 
 ## Gas billing on QIE Testnet
 
-The receipts show that QIE Testnet bills at least half the gas limit. Standard EVM chains report the gas the call uses as gasUsed.
+QIE Testnet bills the larger of the gas the call used and half the gas limit. Standard EVM chains bill the gas the call used. The receipts show this on every transaction checked, including the 21 fallback sends in runs B to D.
 
-| Write | Fixed limit (runs B to D) | Billed (gasUsed) | Gas the call used (run A) |
-|---|---|---|---|
-| approve | 120,000 | 60,000 | 46,119 |
-| create and fund deal | 480,000 | 240,000 | 229,339 |
-| grant mandate | 250,000 | 125,000 | 122,355 |
-| approve transfer | 280,000 | 140,000 | 135,984 |
-| transfer with proof | 1,500,000 | 750,000 | 493,171 |
-| approve transfer (claim) | 280,000 | 140,000 | 74,992 |
-| claim with proof | 1,500,000 | 750,000 | 419,859 |
-| test QUSDC mint | 150,000 | 75,000 | 34,050 (estimate) |
+| Write | First fixed limit | Billed then (half of that limit) | Gas limit now, 2 times the RPC estimate (run B) | Billed now | Gas used (run A, wallet's estimate) |
+|---|---|---|---|---|---|
+| approve | 120,000 | 60,000 | 92,238 | 46,119 | 46,119 |
+| create and fund deal | 480,000 | 240,000 | 478,342 | 239,171 | 229,387 |
+| grant mandate | 250,000 | 125,000 | 244,734 | 122,367 | 122,367 |
+| approve transfer | 280,000 | 140,000 | 271,992 | 135,996 | 135,996 |
+| transfer with proof | 1,500,000 | 750,000 | 1,006,450 | 503,225 | 495,079 |
+| approve transfer (claim) | 280,000 | 140,000 | 150,008 | 75,004 | 75,004 |
+| claim with proof | 1,500,000 | 750,000 | 863,366 | 431,683 | 419,455 |
+| test QUSDC mint | 150,000 | 75,000 | not run this round | not run this round | 34,050 (estimate) |
 
-- Writes sent with a fixed limit (23 in the scan): billed gas was exactly half the limit.
-- Writes sent without one (18 in the scan): billed gas equalled the gas the call used.
-- Three 0-value self-transfers from the QA account, sent for this check, with limits 21,000, 60,000, and 100,000: billed 21,000, 30,000, and 50,000. Standard EVM chains report 21,000 for all three. They paid a 1 gwei tip, about 0.0001 QIE in total.
+Earlier evidence, from the scan before this round:
+
+- Writes sent with a fixed limit (23 in the scan): billed exactly half the limit.
+- Writes sent without one (18 in the scan): billed the gas the call used.
+- Three 0-value self-transfers from the QA account, with limits 21,000, 60,000, and 100,000: billed 21,000, 30,000, and 50,000. Standard EVM chains report 21,000 for all three. They paid a 1 gwei tip, about 0.0001 QIE in total.
 - In each single-transaction block, the block's gasUsed equals the receipt's.
 
-The rule that fits all 44 transactions: billed gas = max(gas the call used, gas limit / 2).
+The rule that fits all of the above: billed gas = max(gas the call used, gas limit / 2).
 
-Cost: at the testnet gas price of 7 wei per gas, the extra is negligible. Mainnet's gas price was 1.125 gwei when checked (base fee 1 gwei). At that price the extra on the fallback path is up to about 0.00037 QIE for one write, the claim with proof. Mainnet was not checked for this billing rule.
+With the limit at twice the estimate, the chain bills about the estimate. In run A, the wallet's estimate was 0 to about 4 percent above the gas used, so on testnet this costs up to about 4 percent more than the gas used.
 
-We have not changed the fixed limits. Setting each limit at about twice the measured gas would remove most of the extra and still meets the test guard. Lowering them is an open decision.
+Mainnet's gas price was 1.125 gwei when checked (base fee 1 gwei). At that price a claim with proof now bills about 0.00049 QIE on the testnet rule, against about 0.00084 QIE with the first fixed limit. Mainnet's billing rule was not checked.
 
 ## Not known yet
 
 - QIE Wallet's real estimate error. This was not run against the real QIE Wallet.
 - If QIE Wallet also ignores the gas limit that Charta sends, this change will not help. The alert will then quote the wallet's answer, which the QIE team needs to see.
-- Why QIE Testnet bills at least half the gas limit. Standard EVM chains do not. Ask the QIE team whether this is intended.
-- Whether mainnet bills the same way. Only testnet was checked.
-- If a call reverts but the node gives no revert data, the fallback sends it once more with a fixed limit, and the billing rule above would apply. A revert with data is not retried.
+- Why QIE Testnet bills half the gas limit when that is more than the gas used. Standard EVM chains do not. Ask the QIE team whether this is intended.
+- Whether mainnet bills the same way. Only testnet was checked. Under either rule, the twice-the-estimate limit costs no more than about 4 percent above the gas used, based on the testnet numbers.
+- If a call would revert but the wallet's estimate fails with no revert data, the retry sends it once more. The RPC gives no estimate for a call that reverts, so the fixed limit is used, and on testnet a reverted send bills up to half that limit. A revert with data is not retried.
 
 ## Next
 
