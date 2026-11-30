@@ -35,6 +35,12 @@ export function grantLog(actor: string, blockNumber: number): Log {
   return { topics, data, blockNumber, transactionHash: "0x" + blockNumber.toString(16).padStart(64, "0") } as unknown as Log;
 }
 
+/** The log the vault emits when it funds DEAL_ID. `originator` is the wallet that made the deal. */
+export function fundedLog(originator: string, blockNumber: number): Log {
+  const { topics, data } = iface.encodeEventLog("DealFunded", [DEAL_ID, originator, "0x" + "dd".repeat(32), 6_000_000n, 1, 1900000000]);
+  return { topics, data, blockNumber, transactionHash: "0x" + blockNumber.toString(16).padStart(64, "0") } as unknown as Log;
+}
+
 export interface FakeVault {
   head: number;
   logs: Log[];

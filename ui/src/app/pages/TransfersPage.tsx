@@ -6,7 +6,7 @@ import { toBaseUnits } from "../dealForm";
 import { formatCard, parseCard } from "../../transfers/card";
 import { decryptNote, noteCommitment, type Note } from "../../transfers/notes";
 import { zkFilesAvailable } from "../../transfers/prove";
-import { refreshClaims, type ClaimRow, type ClaimScan } from "../../transfers/claims";
+import { refreshClaims, splitOwnNotes, type ClaimRow, type ClaimScan } from "../../transfers/claims";
 import { assertStableSigning } from "../../transfers/noteKey";
 import { parseNoteKey, type PublishedKeyCheck } from "../../transfers/registry";
 import { creatorDealsWithoutSecrets, recoverCreatorNotes } from "../../transfers/recovery";
@@ -245,10 +245,12 @@ export function TransfersPage() {
       });
       if (liveScanKey.current !== key) return;
       s.setClaimScan(out.scan);
-      setClaimRows(out.rows);
+      // The creator's own change notes go to Your notes, so they can be sent or withdrawn after a reload. Others stay claims.
+      const split = splitOwnNotes(out.rows, out.scan.funded, s.address);
+      setClaimRows(split.forYou);
       // Rebuilds the creator's first notes from the key. A note already in the list is not added twice.
       const recovered = await recoverCreatorNotes({ creator: s.address, noteKeyPrivateKey: s.noteKey.privateKey, funded: out.scan.funded, vault: reader });
-      if (liveScanKey.current === key) s.addNotes(recovered);
+      if (liveScanKey.current === key) s.addNotes([...recovered, ...split.own.map((n) => n.note)]);
     } catch (err) {
       if (liveScanKey.current === key) setClaimError(err instanceof Error ? err.message : "Could not read the chain for notes.");
     } finally {

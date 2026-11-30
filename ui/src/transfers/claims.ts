@@ -90,6 +90,28 @@ export function claimStatus({
   return { claimable: true };
 }
 
+/**
+ * Splits claim rows into the notes this wallet made for itself and the notes it can claim. A note is the wallet's own
+ * when it is addressed to the wallet on a deal the wallet originated: the change note a split returns to its sender.
+ * A note whose deal is not in the scan stays a claim, so no note is hidden for want of its deal.
+ */
+export function splitOwnNotes(
+  rows: ClaimRow[],
+  funded: Pick<DecodedFunded, "dealId" | "originator">[],
+  wallet: string
+): { own: IncomingNote[]; forYou: ClaimRow[] } {
+  const me = wallet.toLowerCase();
+  const originators = new Map(funded.map((deal) => [deal.dealId.toLowerCase(), deal.originator.toLowerCase()]));
+  const own: IncomingNote[] = [];
+  const forYou: ClaimRow[] = [];
+  for (const row of rows) {
+    const { dealId, stealthAddress } = row.note.note;
+    if (stealthAddress.toLowerCase() === me && originators.get(dealId.toLowerCase()) === me) own.push(row.note);
+    else forYou.push(row);
+  }
+  return { own, forYou };
+}
+
 export function emptyClaimScan(chainId: number, owner: string): ClaimScan {
   return { chainId, owner, scannedTo: null, failedRanges: [], funded: [], grants: [], notes: [] };
 }

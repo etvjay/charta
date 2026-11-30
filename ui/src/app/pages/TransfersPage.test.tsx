@@ -10,7 +10,7 @@ import { noteCommitment, type Note } from "../../transfers/notes";
 import { NETWORKS } from "../networks";
 import type { ChainConfig } from "../../chain/vault";
 import { CARD_CHAIN, OnChain } from "../../test/chainFixtures";
-import { DEAL_ID, NOTE_PK, NOTE_PUB, NOW, OTHER_WALLET, WALLET, fakeClaimReader, grantLog, noteLog, payloadFor, type FakeVault } from "../../test/claimFixtures";
+import { DEAL_ID, NOTE_PK, NOTE_PUB, NOW, OTHER_WALLET, WALLET, fakeClaimReader, fundedLog, grantLog, noteLog, payloadFor, type FakeVault } from "../../test/claimFixtures";
 
 vi.mock("../../transfers/prove", () => ({ zkFilesAvailable: async () => true }));
 
@@ -118,6 +118,24 @@ describe("TransfersPage: notes for you", () => {
     renderPage(vaultWith({ logs: [await noteLog(CHANGE, DEPLOY_BLOCK + 500)], active: new Set([noteCommitment(CHANGE)]) }), makeOps(), [CHANGE]);
     await screen.findByText("No notes for you yet.");
     expect(screen.queryByRole("button", { name: "Claim" })).toBeNull();
+  });
+
+  it("moves your own change note to Your notes after a reload, not to Notes for you", async () => {
+    renderPage(vaultWith({ logs: [fundedLog(WALLET, DEPLOY_BLOCK + 100), await noteLog(CHANGE, DEPLOY_BLOCK + 500)], active: new Set([noteCommitment(CHANGE)]) }));
+    const yours = await screen.findByRole("list", { name: "Your notes" });
+    expect(within(yours).getByText("5 QUSDC")).toBeInTheDocument();
+    expect(within(yours).getByRole("button", { name: "Withdraw to tokens" })).toBeInTheDocument();
+    expect(screen.getByText("No notes for you yet.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Claim" })).toBeNull();
+  });
+
+  it("keeps a note for you on another wallet's deal under Notes for you", async () => {
+    const note = payloadFor();
+    renderPage(
+      vaultWith({ deal: { originator: OTHER_WALLET }, logs: [fundedLog(OTHER_WALLET, DEPLOY_BLOCK + 100), await noteLog(note, DEPLOY_BLOCK + 500)], active: new Set([noteCommitment(note)]) })
+    );
+    expect(await screen.findByRole("button", { name: "Claim" })).toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Your notes" })).toBeNull();
   });
 
   it("drops a scan that finishes after the wallet changed", async () => {

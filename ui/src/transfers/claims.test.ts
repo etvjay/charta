@@ -1,8 +1,8 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { claimStatus, refreshClaims, type ClaimScan } from "./claims";
+import { claimStatus, refreshClaims, splitOwnNotes, type ClaimRow, type ClaimScan } from "./claims";
 import { noteCommitment, noteNullifier } from "./notes";
-import { NOTE_PK, NOW, OTHER_WALLET, VAULT, WALLET, fakeClaimReader, noteLog, payloadFor } from "../test/claimFixtures";
+import { DEAL_ID, NOTE_PK, NOW, OTHER_WALLET, VAULT, WALLET, fakeClaimReader, noteLog, payloadFor } from "../test/claimFixtures";
 
 const note = payloadFor();
 const live = {
@@ -44,6 +44,30 @@ describe("claimStatus", () => {
       claimable: false,
       reason: "Switch to the wallet this note was sent to.",
     });
+  });
+});
+
+describe("splitOwnNotes", () => {
+  const change: ClaimRow = {
+    note: { note: payloadFor({ amountBaseUnits: "5000000", salt: "444" }), commitment: "0xc1", nullifier: "0xn1", blockNumber: 1, txHash: "0xt1" },
+    status: { claimable: true },
+  };
+  const deal = (dealId: string, originator: string) => [{ dealId, originator }];
+
+  it("takes a note addressed to this wallet on a deal it made as its own", () => {
+    expect(splitOwnNotes([change], deal(DEAL_ID, WALLET), WALLET)).toEqual({ own: [change.note], forYou: [] });
+  });
+
+  it("leaves a note on another wallet's deal among the claims", () => {
+    expect(splitOwnNotes([change], deal(DEAL_ID, OTHER_WALLET), WALLET)).toEqual({ own: [], forYou: [change] });
+  });
+
+  it("leaves a note among the claims when its deal is not in the scan", () => {
+    expect(splitOwnNotes([change], [], WALLET)).toEqual({ own: [], forYou: [change] });
+  });
+
+  it("compares deal IDs and addresses without regard to case", () => {
+    expect(splitOwnNotes([change], deal(DEAL_ID.toUpperCase(), WALLET.toLowerCase()), WALLET.toLowerCase())).toEqual({ own: [change.note], forYou: [] });
   });
 });
 
