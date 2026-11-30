@@ -57,6 +57,8 @@ export interface FakeVault {
   publishedKey?: string | null;
   /** Makes the registry read fail, as a dropped connection does. */
   keyCheckFails?: boolean;
+  /** Makes the registry read never finish, so the check stays pending. */
+  keyCheckHangs?: boolean;
   /** Each derived key the page checked against the registry, in order. */
   checkedKeys?: string[];
   /** What the note index returns. Unset or null: no index, so every block is read from the chain. */
@@ -98,6 +100,7 @@ export function fakeClaimReader(init: FakeVault) {
     publishedKeyCheck: async (_wallet, derivedPublicKey): Promise<PublishedKeyCheck> => {
       state.checkedKeys?.push(derivedPublicKey);
       if (state.keyCheckFails) throw new Error("rpc unavailable");
+      if (state.keyCheckHangs) return new Promise<PublishedKeyCheck>(() => {});
       return comparePublishedKey(state.publishedKey ?? null, derivedPublicKey);
     },
   };

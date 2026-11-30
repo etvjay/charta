@@ -4,7 +4,8 @@ import { SigningKey, getAddress } from "ethers";
 export const CARD_PREFIX = "charta-card-v1";
 
 const COMPRESSED_KEY = /^0x0[23][0-9a-f]{64}$/;
-const REFUSED = "That is not a Charta card.";
+/** What a sender sees for any text that is not a card. It says what to paste. */
+export const NOT_A_CARD = "Paste the card your recipient copied. It starts with charta-card-v1: and holds their wallet address and note key.";
 
 /** Checks that a compressed key is a point on secp256k1. ethers refuses a point that is not on the curve. */
 function isOnCurve(publicKey: string): boolean {
@@ -25,11 +26,11 @@ export function formatCard(wallet: string, publicKey: string): string {
 export function parseCard(text: string): { wallet: string; publicKey: string } {
   const parts = text.trim().split(":");
   if (parts.length !== 3 || parts[0] !== CARD_PREFIX || !COMPRESSED_KEY.test(parts[2]) || !isOnCurve(parts[2])) {
-    throw new Error(REFUSED);
+    throw new Error(NOT_A_CARD);
   }
   try {
     return { wallet: getAddress(parts[1]), publicKey: parts[2] };
   } catch {
-    throw new Error(REFUSED);
+    throw new Error(NOT_A_CARD);
   }
 }

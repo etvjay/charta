@@ -180,7 +180,9 @@ describe("TransfersPage: notes for you", () => {
 describe("TransfersPage: publishing the note key", () => {
   it("publishes this wallet's note key and says so", async () => {
     const ops = renderPage(vaultWith({}));
-    await userEvent.setup().click(await screen.findByRole("button", { name: "Publish note key" }));
+    const button = await screen.findByRole("button", { name: "Publish note key" });
+    await waitFor(() => expect(button).toBeEnabled());
+    await userEvent.setup().click(button);
     await waitFor(() =>
       expect(ops.publishNoteKey).toHaveBeenCalledWith(expect.objectContaining({ wallet: WALLET, noteKey, config: expect.objectContaining({ chainId: 1983 }) }))
     );
@@ -198,6 +200,12 @@ describe("TransfersPage: publishing the note key", () => {
     renderPage(vaultWith({}));
     expect(await screen.findByText(NOTE_PUB)).toBeInTheDocument();
     expect(screen.queryByText(formatCard(WALLET, NOTE_PUB))).toBeNull();
+  });
+
+  it("shows your wallet next to your note key, where the registry is on", async () => {
+    renderPage(vaultWith({}));
+    const key = await screen.findByText(NOTE_PUB);
+    expect(key.closest("p")).toHaveTextContent(WALLET);
   });
 });
 
@@ -297,6 +305,18 @@ describe("TransfersPage: sending by note key", () => {
     expect(ops.grantRecipientMandate).not.toHaveBeenCalled();
     expect(ops.splitNote).not.toHaveBeenCalled();
   });
+
+  it("refuses a send while a block range could not be read, and sends nothing", async () => {
+    const ops = makeOps({ walletForKey: vi.fn(async () => OTHER_WALLET) });
+    renderPage(vaultWith({ failFrom: new Set([DEPLOY_BLOCK]) }), ops, [payloadFor()]);
+    const user = await typeKey(RECIPIENT_KEY);
+    await user.click(await screen.findByRole("button", { name: "Confirm and send" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Some blocks could not be read, so the recipient count cannot be checked. Refresh to try again."
+    );
+    expect(ops.grantRecipientMandate).not.toHaveBeenCalled();
+    expect(ops.splitNote).not.toHaveBeenCalled();
+  });
 });
 
 describe("TransfersPage: the published note key and claims", () => {
@@ -338,6 +358,23 @@ describe("TransfersPage: the published note key and claims", () => {
     expect(screen.queryByRole("button", { name: "Claim" })).toBeNull();
   });
 
+  it("does not publish over a key it could not read, and says why", async () => {
+    const ops = makeOps();
+    renderPage(await liveNote({ keyCheckFails: true }), ops);
+    await screen.findByText(REGISTRY_UNREADABLE);
+    expect(screen.getByRole("button", { name: "Publish note key" })).toBeDisabled();
+    expect(screen.getByText("Publishing waits until the published key can be read. Refresh to try again.")).toBeInTheDocument();
+    expect(ops.publishNoteKey).not.toHaveBeenCalled();
+  });
+
+  it("does not publish while the published key is still being checked", async () => {
+    const ops = makeOps();
+    renderPage(await liveNote({ keyCheckHangs: true }), ops);
+    expect(await screen.findByText("Publishing opens once the published key is checked.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Publish note key" })).toBeDisabled();
+    expect(ops.publishNoteKey).not.toHaveBeenCalled();
+  });
+
   it("checks the key this wallet derives, on connect", async () => {
     const vault = await liveNote();
     renderPage(vault);
@@ -349,7 +386,9 @@ describe("TransfersPage: the published note key and claims", () => {
     const vault = await liveNote();
     renderPage(vault);
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "Publish note key" }));
+    const button = await screen.findByRole("button", { name: "Publish note key" });
+    await waitFor(() => expect(button).toBeEnabled());
+    await user.click(button);
     expect(await screen.findByText("Published. Senders can now find this wallet with your note key.")).toBeInTheDocument();
     await waitFor(() => expect(vault.checkedKeys).toHaveLength(2));
   });
@@ -417,7 +456,7 @@ describe("TransfersPage: sending to a card", () => {
     const ops = renderCard(vaultWith({}), makeOps(), [payloadFor()]);
     const user = userEvent.setup();
     await user.type(screen.getByLabelText("Recipient card"), addr(0x55));
-    expect(await screen.findByText("That is not a Charta card.")).toBeInTheDocument();
+    expect(await screen.findByText("Paste the card your recipient copied. It starts with charta-card-v1: and holds their wallet address and note key.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Confirm and send" })).toBeNull();
     expect(ops.grantRecipientMandate).not.toHaveBeenCalled();
   });

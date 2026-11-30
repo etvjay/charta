@@ -3,7 +3,7 @@ import { Copyable } from "../Copyable";
 import { formatQusdc } from "../format";
 import { useSession } from "../session";
 import { toBaseUnits } from "../dealForm";
-import { formatCard, parseCard } from "../../transfers/card";
+import { NOT_A_CARD, formatCard, parseCard } from "../../transfers/card";
 import { decryptNote, noteCommitment, type Note } from "../../transfers/notes";
 import { zkFilesAvailable } from "../../transfers/prove";
 import { refreshClaims, splitOwnNotes, type ClaimRow, type ClaimScan } from "../../transfers/claims";
@@ -38,7 +38,7 @@ function readCardField(text: string): { card: Card | null; error: string } {
   try {
     return { card: parseCard(text), error: "" };
   } catch (err) {
-    return { card: null, error: err instanceof Error ? err.message : "That is not a Charta card." };
+    return { card: null, error: err instanceof Error ? err.message : NOT_A_CARD };
   }
 }
 
@@ -365,6 +365,10 @@ export function TransfersPage() {
       const nowSeconds = Math.floor(s.now() / 1000);
       const fresh = await refreshClaims({ reader, chain: s.chain, wallet: creator, noteKeyPrivateKey: noteKey.privateKey, nowSeconds, scan: s.claimScan });
       s.setClaimScan(fresh.scan);
+      // A range that could not be read may hold a grant that counts toward the limit. Without the count, the send waits.
+      if (fresh.scan.failedRanges.length > 0) {
+        throw new Error("Some blocks could not be read, so the recipient count cannot be checked. Refresh to try again.");
+      }
       const grants = grantsOf(fresh.scan, s.chain.chainId, note.dealId);
       const deal = await reader.getDeal(note.dealId);
       const mandateOf = (actor: string) => reader.getMandate(note.dealId, actor);
@@ -465,13 +469,19 @@ export function TransfersPage() {
 
   /** The chain, wallet and note key this page last published. A changed wallet or key shows no status. */
   const publishKey = s.address && s.noteKey ? `${s.chain.chainId}|${s.address}|${s.noteKey.publicKey}` : "";
+  /** Publishing waits for a registry read that finished. Publishing over a key the page has not read could overwrite it unseen. */
+  const publishReady = keyNow !== null && keyNow.state !== "unknown";
   const publishNote = !s.chain.noteKeyRegistry
     ? "Publishing is not available on this network yet. Senders use your card."
     : published === publishKey
       ? "Published. Senders can now find this wallet with your note key."
-      : keyCheck?.key === scanKey && keyCheck.check.state === "none"
-        ? NO_KEY_PUBLISHED
-        : "After this, senders can find this wallet from your note key alone.";
+      : keyNow === null
+        ? "Publishing opens once the published key is checked."
+        : keyNow.state === "unknown"
+          ? "Publishing waits until the published key can be read. Refresh to try again."
+          : keyNow.state === "none"
+            ? NO_KEY_PUBLISHED
+            : "After this, senders can find this wallet from your note key alone.";
 
   return (
     <section>
@@ -498,8 +508,9 @@ export function TransfersPage() {
         </div>
       ) : s.address && registry ? (
         <p>
-          Share this note key. Publish it below first, so senders can find your wallet from it.{" "}
-          <Copyable value={s.noteKey.publicKey} label="note key" full />
+          Your wallet is <Copyable value={s.address} label="wallet" full /> and your note key is{" "}
+          <Copyable value={s.noteKey.publicKey} label="note key" full />. Share this note key. Publish it below first, so senders can find
+          your wallet from it.
         </p>
       ) : s.address ? (
         <p>
@@ -514,7 +525,7 @@ export function TransfersPage() {
           <button
             type="button"
             className="btn btn-outline"
-            disabled={busy || !s.signer || !s.chain.noteKeyRegistry}
+            disabled={busy || !s.signer || !s.chain.noteKeyRegistry || !publishReady}
             onClick={keyNow?.state === "different" ? () => setConfirmRepublish(true) : publish}
           >
             Publish note key

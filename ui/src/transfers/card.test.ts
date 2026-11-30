@@ -4,7 +4,7 @@ import { CARD_PREFIX, formatCard, parseCard } from "./card";
 
 const WALLET = "0x" + "ab".repeat(20);
 const KEY = new SigningKey("0x" + "71".repeat(32)).compressedPublicKey;
-const NOT_A_CARD = "That is not a Charta card.";
+const NOT_A_CARD = "Paste the card your recipient copied. It starts with charta-card-v1: and holds their wallet address and note key.";
 
 describe("formatCard and parseCard", () => {
   it("round trips the wallet and the note key", () => {
