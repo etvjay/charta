@@ -192,6 +192,23 @@ The transactions were decoded again straight from the RPC, independently of the 
 | Recipient approve transfer | 125,976 | 251,952 |
 | Recipient claim | 454,239 | 908,478 |
 
+The transaction hashes, so a reviewer can check them on the explorer:
+
+| Run 8 write | Transaction | Block |
+| --- | --- | --- |
+| Creator approve | 0x989cec59feb5bb82e73a431f6791fe974685108f0d5270468e04b9f9132c15b7 | 12289817 |
+| Creator create and fund deal | 0x2c4df882b03c8074b408eb51b85490b961643e75d1bb4e262e091656bd7dcf68 | 12289818 |
+| Creator grant mandate | 0x9c1b0f7528c021f249aa228b590b0b9c22aed32cd637690d75999641cfaf5782 | 12289819 |
+| Creator grant mandate | 0x4e2d3b2678a2854450834d6958772e4e908984a7e7ed31f794e22ea515d0d144 | 12289825 |
+| Creator approve transfer | 0x01e4ad27400956bbd1869d2546e0cd962cb1d5293be144b018ab300f2f30305b | 12289828 |
+| Creator split | 0xd85ac37e3dc7a7fd9110030eeac262f9471ded19924addd4d08785cbab20d73a | 12289837 |
+| Creator grant mandate | 0xabced69436ccb19dba57aed10ed11646e9bade098b56f1e53b86275847970dac | 12289855 |
+| Creator approve transfer | 0xe5538e0506aee3b9e7ff507d4ca7f87d861721351a99f8f1526f2871b0203a10 | 12289857 |
+| Creator resend | 0xaa848876c213ed9edd37b7593f533ddcf11ec4e0f8f45ebbde68242697d17a48 | 12289868 |
+| Recipient publish note key | 0xe5217d2e6fa1280d8388eb5b2c587e89bf2782114828e789179e60b922706586 | 12289813 |
+| Recipient approve transfer | 0x4bfdb4e5314b3ad18e5bcfdbae32bd161a15352672fbafcbeeaf8e86d6172377 | 12289843 |
+| Recipient claim | 0x5733e485b96724daef43d0a0ea2db340c2c148fe9ebfe6f24ccae53b06c75a17 | 12289849 |
+
 This is the first real mainnet registry publish and the first mainnet recipient claim.
 
 ### Mainnet funding
