@@ -1,0 +1,62 @@
+import { vi } from "vitest";
+import { Interface, SigningKey, Wallet, type Log } from "ethers";
+import type { ClaimDeal, ClaimMandate, ClaimReader } from "../transfers/claims";
+import { encryptNote, noteCommitment, type NotePayload } from "../transfers/notes";
+import { VAULT_READ_ABI } from "../transfers/vaultRead";
+
+// Test keys only. None of these hold funds.
+export const NOTE_PK = "0x" + "71".repeat(32);
+export const NOTE_PUB = new SigningKey(NOTE_PK).compressedPublicKey;
+export const WALLET = new Wallet("0x" + "61".repeat(32)).address;
+export const OTHER_WALLET = new Wallet("0x" + "62".repeat(32)).address;
+export const VAULT = "0x" + "5a".repeat(20);
+export const DEAL_ID = "0x" + "12".repeat(32);
+/** A fixed clock, in seconds. The deals and grants in these fixtures run well past it. */
+export const NOW = 1800000000;
+
+const iface = new Interface(VAULT_READ_ABI);
+
+export function payloadFor(over: Partial<NotePayload> = {}): NotePayload {
+  return { dealId: DEAL_ID, legIndex: 0, stealthAddress: WALLET, amountBaseUnits: "6000000", salt: "111", secret: "222", ...over };
+}
+
+/** The log the vault emits for a note. The envelope is encrypted to `publicKey`. */
+export async function noteLog(note: NotePayload, blockNumber: number, publicKey = NOTE_PUB): Promise<Log> {
+  const encryptedNote = await encryptNote(publicKey, note);
+  const { topics, data } = iface.encodeEventLog("EncryptedNoteCreated", [note.dealId, note.legIndex, noteCommitment(note), encryptedNote]);
+  return { topics, data, blockNumber, transactionHash: "0x" + blockNumber.toString(16).padStart(64, "0") } as unknown as Log;
+}
+
+export interface FakeVault {
+  head: number;
+  logs: Log[];
+  /** getLogs rejects for a range that starts at one of these blocks. */
+  failFrom: Set<number>;
+  active: Set<string>;
+  spent: Set<string>;
+  revoked: boolean;
+}
+
+/** A vault stand-in. Tests change the state between refreshes to move the head, notes, and grants. */
+export function fakeClaimReader(init: FakeVault) {
+  const state = init;
+  const getLogs = vi.fn(async (filter: { fromBlock: number; toBlock: number }) => {
+    if (state.failFrom.has(filter.fromBlock)) throw new Error("rpc unavailable");
+    return state.logs.filter((log) => log.blockNumber >= filter.fromBlock && log.blockNumber <= filter.toBlock);
+  });
+  const reader: ClaimReader = {
+    head: async () => state.head,
+    getLogs,
+    isCommitmentActive: async (_dealId, commitment) => state.active.has(commitment),
+    isNullifierSpent: async (nullifier) => state.spent.has(nullifier),
+    getDeal: async (): Promise<ClaimDeal> => ({ expiresAt: 1900000000, cancelled: false }),
+    getMandate: async (): Promise<ClaimMandate> => ({
+      legMask: 1n,
+      maxAmount: 50_000_000n,
+      spentAmount: 0n,
+      expiresAt: 1900000000n,
+      revoked: state.revoked,
+    }),
+  };
+  return { reader, getLogs, state };
+}

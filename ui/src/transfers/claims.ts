@@ -1,0 +1,189 @@
+import { Contract, SigningKey, type Log } from "ethers";
+import { withReadRetry, type ReadNetwork } from "../chain/readRpc";
+import type { ChainConfig } from "../chain/vault";
+import { scanVaultLogs, type BlockRange, type LogFilter } from "./discovery";
+import { findIncomingNotes, type IncomingNote } from "./incoming";
+import type { Note } from "./notes";
+import { VAULT_READ_ABI, decodeVaultLogs, type DecodedFunded, type DecodedGrant } from "./vaultRead";
+
+export interface ClaimDeal {
+  expiresAt: number;
+  cancelled: boolean;
+}
+
+export interface ClaimMandate {
+  legMask: bigint;
+  maxAmount: bigint;
+  spentAmount: bigint;
+  expiresAt: bigint;
+  revoked: boolean;
+}
+
+export type ClaimStatus = { claimable: true } | { claimable: false; reason: string };
+
+export interface ClaimRow {
+  note: IncomingNote;
+  status: ClaimStatus;
+}
+
+/** The chain reads a claim scan makes. The page builds one from RPC, and tests build one from fixtures. */
+export interface ClaimReader {
+  head(): Promise<number>;
+  getLogs(filter: LogFilter): Promise<Log[]>;
+  isCommitmentActive(dealId: string, commitment: string): Promise<boolean>;
+  isNullifierSpent(nullifier: string): Promise<boolean>;
+  getDeal(dealId: string): Promise<ClaimDeal>;
+  getMandate(dealId: string, actor: string): Promise<ClaimMandate>;
+}
+
+/** What the page keeps between refreshes, in session state. A scan resumes after `scannedTo`. */
+export interface ClaimScan {
+  chainId: number;
+  /** The wallet and note key this scan decrypts for. A note is found only with its key, so another owner starts over. */
+  owner: string;
+  /** The last block the scan covered. Null before the first scan. */
+  scannedTo: number | null;
+  /** Ranges that could not be read. The next refresh reads them again. */
+  failedRanges: BlockRange[];
+  funded: DecodedFunded[];
+  grants: DecodedGrant[];
+  /** Incoming notes. Each refresh checks that they are still active and unspent. */
+  notes: IncomingNote[];
+}
+
+const blocked = (reason: string): ClaimStatus => ({ claimable: false, reason });
+
+/** Whether this wallet can claim this note now. The checks run in order, and the first one that fails gives the reason. */
+export function claimStatus({
+  note,
+  wallet,
+  deal,
+  mandate,
+  nowSeconds,
+}: {
+  note: Note;
+  wallet: string;
+  deal: ClaimDeal;
+  mandate: ClaimMandate;
+  nowSeconds: number;
+}): ClaimStatus {
+  if (wallet.toLowerCase() !== note.stealthAddress.toLowerCase()) return blocked("Switch to the wallet this note was sent to.");
+  if (deal.cancelled) return blocked("This deal was cancelled.");
+  if (nowSeconds > deal.expiresAt) return blocked("This deal has expired.");
+  if (mandate.expiresAt === 0n) return blocked("The sender has not granted you a right to claim this note.");
+  if (mandate.revoked) return blocked("The sender revoked your right to claim. Ask them to grant it again.");
+  if (BigInt(nowSeconds) > mandate.expiresAt) return blocked("Your right to claim has expired. Ask the sender to grant it again.");
+  if (((mandate.legMask >> BigInt(note.legIndex)) & 1n) === 0n) {
+    return blocked("Your right to claim does not cover this leg. Ask the sender to grant it again.");
+  }
+  if (mandate.spentAmount + BigInt(note.amountBaseUnits) > mandate.maxAmount) {
+    return blocked("This note is above your claim limit. Ask the sender to grant a new limit.");
+  }
+  return { claimable: true };
+}
+
+export function emptyClaimScan(chainId: number, owner: string): ClaimScan {
+  return { chainId, owner, scannedTo: null, failedRanges: [], funded: [], grants: [], notes: [] };
+}
+
+/**
+ * Brings a claim scan up to date. It rereads the failed ranges and the blocks after the last scan, rechecks
+ * each known note, and reads each deal and this wallet's grant once per refresh. A scan made for another
+ * wallet or note key starts over from the deploy block, because a note is found only with the key it was
+ * encrypted to. A failed chain read throws, so the caller can show the error and keep its earlier scan.
+ */
+export async function refreshClaims({
+  reader,
+  chain,
+  wallet,
+  noteKeyPrivateKey,
+  nowSeconds,
+  scan,
+}: {
+  reader: ClaimReader;
+  chain: Pick<ChainConfig, "chainId" | "vault" | "deployBlock">;
+  wallet: string;
+  noteKeyPrivateKey: string;
+  nowSeconds: number;
+  scan: ClaimScan | null;
+}): Promise<{ scan: ClaimScan; rows: ClaimRow[] }> {
+  if (chain.deployBlock === undefined) throw new Error("This network has no deploy block, so its notes cannot be scanned.");
+  const owner = `${wallet.toLowerCase()}|${new SigningKey(noteKeyPrivateKey).compressedPublicKey.toLowerCase()}`;
+  const prev = scan && scan.chainId === chain.chainId && scan.owner === owner ? scan : emptyClaimScan(chain.chainId, owner);
+  const head = await reader.head();
+  const fromBlock = prev.scannedTo === null ? chain.deployBlock : prev.scannedTo + 1;
+  const ranges: BlockRange[] = [...prev.failedRanges, ...(fromBlock <= head ? [{ fromBlock, toBlock: head }] : [])];
+
+  const logs: Log[] = [];
+  const failedRanges: BlockRange[] = [];
+  for (const range of ranges) {
+    const out = await scanVaultLogs({ vault: chain.vault, getLogs: (filter) => reader.getLogs(filter), ...range });
+    logs.push(...out.logs);
+    failedRanges.push(...out.failedRanges);
+  }
+  const decoded = decodeVaultLogs(logs);
+  const fresh = await findIncomingNotes({ wallet, noteKeyPrivateKey, events: decoded.notes, vault: reader });
+
+  const kept: IncomingNote[] = [];
+  for (const known of prev.notes) {
+    if (!(await reader.isCommitmentActive(known.note.dealId, known.commitment))) continue;
+    if (await reader.isNullifierSpent(known.nullifier)) continue;
+    kept.push(known);
+  }
+  const notes = [...kept, ...fresh.filter((n) => !kept.some((k) => k.commitment === n.commitment))];
+
+  const reads = new Map<string, { deal: ClaimDeal; mandate: ClaimMandate }>();
+  const rows: ClaimRow[] = [];
+  for (const note of notes) {
+    const dealId = note.note.dealId;
+    let read = reads.get(dealId);
+    if (!read) {
+      read = { deal: await reader.getDeal(dealId), mandate: await reader.getMandate(dealId, wallet) };
+      reads.set(dealId, read);
+    }
+    rows.push({ note, status: claimStatus({ note: note.note, wallet, deal: read.deal, mandate: read.mandate, nowSeconds }) });
+  }
+
+  return {
+    scan: {
+      chainId: chain.chainId,
+      owner,
+      scannedTo: prev.scannedTo === null ? head : Math.max(prev.scannedTo, head),
+      failedRanges,
+      funded: [...prev.funded, ...decoded.funded],
+      grants: [...prev.grants, ...decoded.grants],
+      notes,
+    },
+    rows,
+  };
+}
+
+/** The chain reads a claim scan makes on QIE, through the read endpoints with retry. */
+export function vaultClaimReader(chain: Pick<ChainConfig, "chainId" | "vault">): ClaimReader {
+  if (chain.chainId !== 1983 && chain.chainId !== 1990) throw new Error("Notes can only be read on QIE Testnet or QIE Mainnet.");
+  const network: ReadNetwork = chain.chainId === 1990 ? "mainnet" : "testnet";
+  const onVault = <T>(run: (vault: Contract) => Promise<T>) =>
+    withReadRetry(network, (provider) => run(new Contract(chain.vault, VAULT_READ_ABI, provider)));
+  return {
+    head: () => withReadRetry(network, (provider) => provider.getBlockNumber()),
+    getLogs: (filter) => withReadRetry(network, (provider) => provider.getLogs(filter)),
+    isCommitmentActive: (dealId, commitment) => onVault((vault) => vault.isCommitmentActive(dealId, commitment)),
+    isNullifierSpent: (nullifier) => onVault((vault) => vault.isNullifierSpent(nullifier)),
+    getDeal: (dealId) =>
+      onVault(async (vault) => {
+        const deal = await vault.getDeal(dealId);
+        return { expiresAt: Number(deal.expiresAt), cancelled: Boolean(deal.cancelled) };
+      }),
+    getMandate: (dealId, actor) =>
+      onVault(async (vault) => {
+        const mandate = await vault.getMandate(dealId, actor);
+        return {
+          legMask: BigInt(mandate.legMask),
+          maxAmount: BigInt(mandate.maxAmount),
+          spentAmount: BigInt(mandate.spentAmount),
+          expiresAt: BigInt(mandate.expiresAt),
+          revoked: Boolean(mandate.revoked),
+        };
+      }),
+  };
+}

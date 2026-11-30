@@ -1,12 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Copyable } from "../Copyable";
 import { formatQusdc } from "../format";
 import { useSession } from "../session";
 import { toBaseUnits } from "../dealForm";
 import { decryptNote } from "../../transfers/notes";
 import { zkFilesAvailable } from "../../transfers/prove";
+import { refreshClaims, type ClaimRow } from "../../transfers/claims";
+import type { IncomingNote } from "../../transfers/incoming";
 import type { Note } from "../../transfers/notes";
 import type { Step } from "../../transfers/chain";
+import { ClaimList } from "./ClaimList";
 
 const STEP_TEXT: Record<Step, string> = {
   approve: "Approve QUSDC in your wallet",
@@ -64,6 +67,9 @@ export function TransfersPage() {
   const [zkReady, setZkReady] = useState<boolean | null>(null);
   const [cipher, setCipher] = useState("");
   const [readOut, setReadOut] = useState("");
+  const [claimRows, setClaimRows] = useState<ClaimRow[] | null>(null);
+  const [scanning, setScanning] = useState(false);
+  const [claimError, setClaimError] = useState("");
   const busy = step !== null;
 
   useEffect(() => {
@@ -84,6 +90,41 @@ export function TransfersPage() {
       setStep(null);
     }
   }
+
+  // Scan on connect, and again when the wallet, the network, or the note key changes.
+  const scanKey = `${s.address}|${s.chain.chainId}|${s.noteKey?.publicKey ?? ""}`;
+  const liveScanKey = useRef(scanKey);
+  liveScanKey.current = scanKey;
+
+  /** Reads the notes sent to this wallet. A read that ends after the wallet, network, or key changed is dropped. */
+  async function scanForClaims() {
+    if (!s.address || !s.noteKey) return;
+    const key = scanKey;
+    setScanning(true);
+    setClaimError("");
+    try {
+      const out = await refreshClaims({
+        reader: s.claimReader(),
+        chain: s.chain,
+        wallet: s.address,
+        noteKeyPrivateKey: s.noteKey.privateKey,
+        nowSeconds: Math.floor(s.now() / 1000),
+        scan: s.claimScan,
+      });
+      if (liveScanKey.current !== key) return;
+      s.setClaimScan(out.scan);
+      setClaimRows(out.rows);
+    } catch (err) {
+      if (liveScanKey.current === key) setClaimError(err instanceof Error ? err.message : "Could not read the chain for notes.");
+    } finally {
+      if (liveScanKey.current === key) setScanning(false);
+    }
+  }
+
+  useEffect(() => {
+    setClaimRows(null);
+    void scanForClaims();
+  }, [scanKey]);
 
   const makeKey = () => run(async () => s.createNoteKey());
 
@@ -136,6 +177,17 @@ export function TransfersPage() {
       setTxs([out.approveTxHash, out.txHash]);
     });
 
+  const claim = (incoming: IncomingNote) =>
+    run(async () => {
+      setTxs([]);
+      setHandoff(null);
+      const out = await s.transferOps.withdrawNote({ signer: s.signer!, config: s.chain, note: incoming.note, onStep: setStep });
+      s.removeNote(incoming.note);
+      setClaimRows((rows) => rows?.filter((row) => row.note.commitment !== incoming.commitment) ?? null);
+      s.setClaimScan((cur) => (cur ? { ...cur, notes: cur.notes.filter((n) => n.commitment !== incoming.commitment) } : cur));
+      setTxs([out.approveTxHash, out.txHash]);
+    });
+
   const getTestQusdc = () =>
     run(async () => {
       setTxs([]);
@@ -177,6 +229,33 @@ export function TransfersPage() {
           </button>
           <span className="app-note">Your wallet signs one message. Nothing is sent to the chain.</span>
         </div>
+      )}
+
+      <h2>Notes for you</h2>
+      {!s.address ? (
+        <p className="app-empty">Connect your wallet to see notes sent to you.</p>
+      ) : !s.noteKey ? (
+        <p className="app-empty">Create your note key to see notes sent to you.</p>
+      ) : (
+        <>
+          {scanning && <p className="app-status">Checking the chain for notes…</p>}
+          {claimRows && <ClaimList rows={claimRows} busy={busy} onClaim={claim} />}
+          {s.claimScan?.chainId === s.chain.chainId && s.claimScan.failedRanges.length > 0 && (
+            <p role="status" className="app-warn">
+              Some blocks could not be read. Refresh to try again.
+            </p>
+          )}
+          {claimError && (
+            <p role="alert" className="app-error">
+              {claimError}
+            </p>
+          )}
+          <div className="app-row">
+            <button type="button" className="btn btn-outline" disabled={busy || scanning} onClick={() => void scanForClaims()}>
+              Refresh
+            </button>
+          </div>
+        </>
       )}
 
       <h2>2. Create a confidential deal</h2>

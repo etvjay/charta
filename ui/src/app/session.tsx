@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import type { Signer } from "ethers";
 import {
   ChartaClient,
@@ -15,6 +15,7 @@ import { NETWORKS, type NetworkKey } from "./networks";
 import { getRuntimeConfig } from "../runtimeConfig";
 import { createConfidentialDeal, mintTestQusdc, splitNote, withdrawNote } from "../transfers/chain";
 import { deriveNoteKey, type NoteKey } from "../transfers/noteKey";
+import { vaultClaimReader, type ClaimReader, type ClaimScan } from "../transfers/claims";
 import type { Note } from "../transfers/notes";
 
 export interface ClientLike {
@@ -48,6 +49,7 @@ export interface SessionInitial {
   apiKey?: string;
   signer?: Signer;
   address?: string;
+  noteKey?: NoteKey;
 }
 
 interface SessionProviderProps {
@@ -57,6 +59,7 @@ interface SessionProviderProps {
   listWallets?: () => Promise<WalletOption[]>;
   chainOps?: ChainOps;
   transferOps?: TransferOps;
+  makeClaimReader?: (chain: ChainConfig) => ClaimReader;
   now?: () => number;
   initial?: SessionInitial;
 }
@@ -92,6 +95,9 @@ export interface Session {
   addNotes(n: Note[]): void;
   replaceNote(old: Note, next: Note): void;
   removeNote(note: Note): void;
+  claimReader(): ClaimReader;
+  claimScan: ClaimScan | null;
+  setClaimScan: Dispatch<SetStateAction<ClaimScan | null>>;
 }
 
 async function defaultConnectWallet(walletId?: string): Promise<Signer> {
@@ -120,6 +126,7 @@ export function SessionProvider({
   listWallets = connectWallet === defaultConnectWallet ? discoverWallets : async () => [],
   chainOps = defaultChainOps,
   transferOps = defaultTransferOps,
+  makeClaimReader = vaultClaimReader,
   now = Date.now,
   initial,
 }: SessionProviderProps) {
@@ -138,8 +145,9 @@ export function SessionProvider({
   const [views, setViews] = useState<Record<string, ScopedDealView>>({});
   const [known, setKnown] = useState<string[]>([]);
   const [walletChainId, setWalletChainId] = useState<number | null>(null);
-  const [noteKey, setNoteKey] = useState<NoteKey | null>(null);
+  const [noteKey, setNoteKey] = useState<NoteKey | null>(initial?.noteKey ?? null);
   const [notes, setNotes] = useState<Note[]>([]);
+  const [claimScan, setClaimScan] = useState<ClaimScan | null>(null);
   const viewsRef = useRef(views);
   viewsRef.current = views;
 
@@ -261,8 +269,11 @@ export function SessionProvider({
       addNotes: (n) => setNotes((cur) => [...cur, ...n]),
       removeNote: (old) => setNotes((cur) => cur.filter((x) => x.salt !== old.salt)),
       replaceNote: (old, next) => setNotes((cur) => cur.map((x) => (x.salt === old.salt ? next : x))),
+      claimReader: () => makeClaimReader(chain),
+      claimScan,
+      setClaimScan,
     }),
-    [baseUrl, apiKey, network, chain, signer, address, connect, client, chainOps, now, loadDeal, known, remember, views, walletChainId, switchWalletNetwork, addNetwork, listWallets, transferOps, noteKey, createNoteKey, notes]
+    [baseUrl, apiKey, network, chain, signer, address, connect, client, chainOps, now, loadDeal, known, remember, views, walletChainId, switchWalletNetwork, addNetwork, listWallets, transferOps, noteKey, createNoteKey, notes, claimScan, makeClaimReader]
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

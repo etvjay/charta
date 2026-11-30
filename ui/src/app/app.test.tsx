@@ -6,10 +6,13 @@ import { AppLayout } from "./AppLayout";
 import { SessionProvider } from "./session";
 import { appChildren } from "./routes";
 import { ChartaApiError, type ScopedDealView } from "../api/client";
+import { fakeClaimReader } from "../test/claimFixtures";
 
-const ADDR = "0xAbC0000000000000000000000000000000000001";
+const ADDR = "0xabc0000000000000000000000000000000000001";
 const signer = { getAddress: async () => ADDR, signMessage: async () => "0xsig" } as never;
 const D1 = "0x" + "99".repeat(32);
+/** A claim reader with no notes, so tests make no RPC calls. */
+const noClaims = () => fakeClaimReader({ head: 0, logs: [], failFrom: new Set(), active: new Set(), spent: new Set(), revoked: false }).reader;
 
 function leg(role: string, i = 0, extra: object = {}) {
   return {
@@ -46,7 +49,7 @@ function mount(path: string, opts: { view?: ScopedDealView; connected?: boolean;
     [{
       path: "/app",
       element: (
-        <SessionProvider makeClient={() => client as never} connectWallet={opts.connectWallet ?? (async () => signer)} listWallets={opts.listWallets as never} chainOps={chainOps as never} now={() => 1800000000000} initial={initial} transferOps={opts.transferOps as never}>
+        <SessionProvider makeClient={() => client as never} connectWallet={opts.connectWallet ?? (async () => signer)} listWallets={opts.listWallets as never} chainOps={chainOps as never} makeClaimReader={noClaims} now={() => 1800000000000} initial={initial} transferOps={opts.transferOps as never}>
           <AppLayout />
         </SessionProvider>
       ),
@@ -93,7 +96,7 @@ describe("top bar", () => {
     const user = userEvent.setup();
     mount("/app", { connected: false });
     await user.click(screen.getByRole("button", { name: "Connect wallet" }));
-    expect(await within(screen.getByRole("banner")).findByText(/0xAbC0…0001/)).toBeInTheDocument();
+    expect(await within(screen.getByRole("banner")).findByText(/0xabc0…0001/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Connect wallet" })).not.toBeInTheDocument();
   });
 
@@ -104,7 +107,7 @@ describe("top bar", () => {
     await user.click(screen.getByRole("button", { name: "Connect wallet" }));
     await user.click(await screen.findByRole("button", { name: "Keplr" }));
     expect(connectWallet).toHaveBeenCalledWith("keplr");
-    expect(await within(screen.getByRole("banner")).findByText(/0xAbC0…0001/)).toBeInTheDocument();
+    expect(await within(screen.getByRole("banner")).findByText(/0xabc0…0001/)).toBeInTheDocument();
   });
 
   it("copies the wallet address from the header", async () => {
@@ -407,12 +410,13 @@ describe("transfers page", () => {
     const user = userEvent.setup();
     const o = ops();
     const router = createMemoryRouter(
-      [{ path: "/app", element: (<SessionProvider makeClient={() => ({ listDeals: async () => ({ deals: [], total: 0 }) }) as never} transferOps={o as never} now={() => 1800000000000} initial={{ baseUrl: "http://x", apiKey: "", signer: signerWithSig as never, address: ADDR }}><AppLayout /></SessionProvider>), children: appChildren }],
+      [{ path: "/app", element: (<SessionProvider makeClient={() => ({ listDeals: async () => ({ deals: [], total: 0 }) }) as never} makeClaimReader={noClaims} transferOps={o as never} now={() => 1800000000000} initial={{ baseUrl: "http://x", apiKey: "", signer: signerWithSig as never, address: ADDR }}><AppLayout /></SessionProvider>), children: appChildren }],
       { initialEntries: ["/app/transfers"] }
     );
     render(<RouterProvider router={router} />);
     await user.click(screen.getByRole("button", { name: "Create note key" }));
     expect(await screen.findByRole("button", { name: "Copy note key" })).toBeInTheDocument();
+    expect(await screen.findByText("No notes for you yet.")).toBeInTheDocument();
     await user.type(screen.getByLabelText("Amount (QUSDC)"), "42");
     await user.click(screen.getByRole("button", { name: "Fund the deal" }));
     await screen.findByRole("list", { name: "Your notes" });
