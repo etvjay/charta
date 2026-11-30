@@ -7,7 +7,6 @@ import { TransfersPage } from "./TransfersPage";
 import { formatCard } from "../../transfers/card";
 import { SEND_REASONS, recordSend, resetSendRecords } from "../../transfers/recipients";
 import { noteCommitment, type Note } from "../../transfers/notes";
-import { NETWORKS } from "../networks";
 import type { ChainConfig } from "../../chain/vault";
 import { CARD_CHAIN, OnChain } from "../../test/chainFixtures";
 import { DEAL_ID, NOTE_PK, NOTE_PUB, NOW, OTHER_WALLET, WALLET, fakeClaimReader, fundedLog, grantLog, noteLog, payloadFor, type FakeVault } from "../../test/claimFixtures";
@@ -190,7 +189,7 @@ describe("TransfersPage: publishing the note key", () => {
   });
 
   it("disables publishing, with the reason, on a network with no registry", async () => {
-    renderPage(vaultWith({}), makeOps(), undefined, NETWORKS.mainnet);
+    renderPage(vaultWith({}), makeOps(), undefined, CARD_CHAIN);
     const button = await screen.findByRole("button", { name: "Publish note key" });
     await waitFor(() => expect(button).toBeDisabled());
     expect(screen.getByText("Publishing is not available on this network yet. Senders use your card.")).toBeInTheDocument();

@@ -18,6 +18,7 @@ export const NETWORKS: Record<NetworkKey, ChainConfig & { label: string; explore
     chainId: 1990,
     vault: "0x183A05b900ff91f2286151c6ED9a0b3F6bD7535f",
     deployBlock: 12241611,
+    noteKeyRegistry: "0xCF2ef4cCf3Cf788EfaA30222Cbc2D0Bec14d9a00",
     token: "0x3F43DA82eC9A4f5285F10FaF1F26EcA7319E5DA5",
   },
 };
