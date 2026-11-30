@@ -14,6 +14,7 @@ import { ChainSyncService, type IRelayerAdapter } from "./services/chainSyncServ
 import { QiedexAdapter } from "./adapters/qiedexAdapter.js";
 import type { IQiePassAdapter } from "./adapters/qiePassAdapter.js";
 import { registerDealRoutes } from "./routes/deals.js";
+import { registerChainNoteRoutes } from "./routes/chainNotes.js";
 import { registerDocsRoutes } from "./routes/openapi.js";
 import type { ApiKeyIdentity } from "./domain/types.js";
 import type { HostResolver } from "./net/webhookTarget.js";
@@ -174,6 +175,7 @@ export async function buildApp(config: AppConfig) {
     verifierAddresses: (config.verifierAddresses ?? []).map((address) => address.toLowerCase()),
     db,
   });
+  registerChainNoteRoutes(app, { db });
   registerDocsRoutes(app);
 
   app.get("/health", async () => ({ status: "ok", service: "qie-scoped-deal-api" }));

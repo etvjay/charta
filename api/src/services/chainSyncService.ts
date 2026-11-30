@@ -63,6 +63,8 @@ export interface ChainEvents {
 }
 
 export interface ChainEventBatch extends ChainEvents {
+  /** First block this batch covers. The note index starts there, unless it already has a start. */
+  fromBlock?: number;
   /** Last block covered by this batch. The cursor advances to it. */
   toBlock: number;
   /** Hash of toBlock. Poll-driven batches always carry it. */
@@ -211,7 +213,7 @@ export class ChainSyncService {
     checkpoints.push({ blockNumber: toBlock, blockHash: toHash });
 
     const events = await source.getEvents(fromBlock, toBlock);
-    const batch: ChainEventBatch = { ...events, toBlock, toBlockHash: toHash, checkpoints };
+    const batch: ChainEventBatch = { ...events, fromBlock, toBlock, toBlockHash: toHash, checkpoints };
     const { updatedDeals } = await this.applyBatch(batch, cursor ? cursor.blockNumber : null, window);
     await this.refreshLegState(source.stateReader);
     return { fromBlock, toBlock, updatedDeals };
@@ -535,9 +537,9 @@ export class ChainSyncService {
         );
         if (!fresh) continue;
         await tx.run(
-          `INSERT INTO encrypted_notes (deal_id_bytes32, leg_index, commitment, encrypted_note, tx_hash, created_at)
-           VALUES (?, ?, ?, ?, ?, ?)`,
-          [ev.dealIdBytes32, ev.legIndex, ev.commitment, ev.encryptedNote, ev.txHash, new Date().toISOString()]
+          `INSERT INTO encrypted_notes (deal_id_bytes32, leg_index, commitment, encrypted_note, tx_hash, created_at, block_number)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          [ev.dealIdBytes32, ev.legIndex, ev.commitment, ev.encryptedNote, ev.txHash, new Date().toISOString(), blockOf(ev.blockNumber)]
         );
       }
 
@@ -562,6 +564,14 @@ export class ChainSyncService {
         );
       }
       await tx.run("DELETE FROM chain_sync_checkpoints WHERE block_number < ?", [batch.toBlock - window + 1]);
+      if (batch.fromBlock !== undefined) {
+        // The first batch sets where the note index starts. Later batches keep that start.
+        await tx.run(
+          `INSERT INTO note_index_state (id, indexed_from_block) VALUES (1, ?)
+           ON CONFLICT (id) DO UPDATE SET indexed_from_block = COALESCE(note_index_state.indexed_from_block, excluded.indexed_from_block)`,
+          [batch.fromBlock]
+        );
+      }
       await this.setCursor(tx, batch.toBlock);
 
       return updated;

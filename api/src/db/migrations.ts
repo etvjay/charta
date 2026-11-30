@@ -219,6 +219,23 @@ export const MIGRATIONS: Migration[] = [
       `ALTER TABLE qie_businesses ADD COLUMN operator_verified_at TEXT`,
     ],
   },
+  {
+    version: 9,
+    name: "encrypted_notes_block_number",
+    statements: [
+      `ALTER TABLE encrypted_notes ADD COLUMN block_number BIGINT`,
+      `CREATE INDEX IF NOT EXISTS idx_encrypted_notes_block ON encrypted_notes (block_number)`,
+      // indexed_from_block is the first block the index holds completely. A database that already synced
+      // starts after its checkpoint, because its older notes have no block number.
+      `CREATE TABLE IF NOT EXISTS note_index_state (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        indexed_from_block BIGINT
+      )`,
+      `INSERT INTO note_index_state (id, indexed_from_block)
+        SELECT 1, last_block + 1 FROM chain_sync_cursor WHERE id = 1 AND last_block > 0
+        ON CONFLICT (id) DO NOTHING`,
+    ],
+  },
 ];
 
 export function renderStatement(statement: string, dialect: DbDialect): string {
