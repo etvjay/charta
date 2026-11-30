@@ -27,7 +27,7 @@ const CHANGE = payloadFor({ amountBaseUnits: "5000000", salt: "444" });
 const addr = (n: number) => `0x${n.toString(16).padStart(40, "0")}`;
 
 function vaultWith(over: Partial<FakeVault>): FakeVault {
-  return { head: DEPLOY_BLOCK + 1000, logs: [], failFrom: new Set(), active: new Set(), spent: new Set(), revoked: false, ...over };
+  return { head: DEPLOY_BLOCK + 1000, logs: [], failFrom: new Set(), active: new Set(), spent: new Set(), revoked: false, checkedKeys: [], ...over };
 }
 
 /** Stand-ins for the transfer operations. A test overrides the ones it checks. */
@@ -278,6 +278,85 @@ describe("TransfersPage: sending by note key", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(SEND_REASONS.expired);
     expect(ops.grantRecipientMandate).not.toHaveBeenCalled();
     expect(ops.splitNote).not.toHaveBeenCalled();
+  });
+});
+
+describe("TransfersPage: the published note key and claims", () => {
+  const KEY_DIFFERS = "Your published note key differs from the key this wallet derives now. Claims are blocked for notes sent to the published key.";
+  const NO_KEY_PUBLISHED = "No note key is published for this wallet yet. Publish it so senders can find you.";
+  const REGISTRY_UNREADABLE = "Could not read the note key registry. Try again.";
+  const OTHER_KEY = new SigningKey("0x" + "23".repeat(32)).compressedPublicKey;
+
+  /** A note sent to this wallet that is still live on its deal. */
+  async function liveNote(over: Partial<FakeVault> = {}) {
+    const note = payloadFor();
+    return vaultWith({ logs: [await noteLog(note, DEPLOY_BLOCK + 500)], active: new Set([noteCommitment(note)]), ...over });
+  }
+
+  it("blocks claims, and says why, when the published key differs", async () => {
+    renderPage(await liveNote({ publishedKey: OTHER_KEY }));
+    expect(await screen.findByText(KEY_DIFFERS)).toBeInTheDocument();
+    expect(await screen.findByText(/from deal/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Claim" })).toBeNull();
+  });
+
+  it("offers the claim when the published key is this wallet's key", async () => {
+    renderPage(await liveNote({ publishedKey: NOTE_PUB }));
+    expect(await screen.findByRole("button", { name: "Claim" })).toBeInTheDocument();
+    expect(screen.queryByText(KEY_DIFFERS)).toBeNull();
+  });
+
+  it("offers the claim, and asks for a publish, when no key is published", async () => {
+    renderPage(await liveNote());
+    expect(await screen.findByRole("button", { name: "Claim" })).toBeInTheDocument();
+    expect(screen.getByText(NO_KEY_PUBLISHED)).toBeInTheDocument();
+  });
+
+  it("holds claims, and says so, when the registry cannot be read", async () => {
+    renderPage(await liveNote({ keyCheckFails: true }));
+    expect(await screen.findByText(REGISTRY_UNREADABLE)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Claim" })).toBeNull();
+  });
+
+  it("checks the key this wallet derives, on connect", async () => {
+    const vault = await liveNote();
+    renderPage(vault);
+    await screen.findByRole("button", { name: "Claim" });
+    expect(vault.checkedKeys).toEqual([NOTE_PUB]);
+  });
+
+  it("checks again after a publish", async () => {
+    const vault = await liveNote();
+    renderPage(vault);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Publish note key" }));
+    expect(await screen.findByText("Published. Senders can now find this wallet with your note key.")).toBeInTheDocument();
+    await waitFor(() => expect(vault.checkedKeys).toHaveLength(2));
+  });
+
+  it("checks again on Refresh, so a registry that could not be read can be retried", async () => {
+    const vault = await liveNote({ keyCheckFails: true });
+    renderPage(vault);
+    await screen.findByText(REGISTRY_UNREADABLE);
+    vault.keyCheckFails = false;
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByRole("button", { name: "Claim" })).toBeInTheDocument();
+    expect(screen.queryByText(REGISTRY_UNREADABLE)).toBeNull();
+  });
+
+  it("does not check the key on a network with no registry, even on Refresh", async () => {
+    const vault = await liveNote();
+    renderPage(vault, makeOps(), undefined, CARD_CHAIN);
+    await screen.findByRole("button", { name: "Claim" });
+    // The page first renders on the default network, which has a registry. Clear that first check, then refresh on this network.
+    vault.checkedKeys?.splice(0);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Refresh" })).toBeEnabled());
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(screen.queryByText(/Checking the chain/)).toBeNull());
+    expect(await screen.findByRole("button", { name: "Claim" })).toBeInTheDocument();
+    expect(vault.checkedKeys).toEqual([]);
   });
 });
 

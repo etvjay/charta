@@ -3,6 +3,7 @@ import { Interface, SigningKey, Wallet, type Log } from "ethers";
 import type { ClaimDeal, ClaimMandate, ClaimReader } from "../transfers/claims";
 import { encryptNote, noteCommitment, type NotePayload } from "../transfers/notes";
 import { VAULT_READ_ABI } from "../transfers/vaultRead";
+import { comparePublishedKey, type PublishedKeyCheck } from "../transfers/registry";
 
 // Test keys only. None of these hold funds.
 export const NOTE_PK = "0x" + "71".repeat(32);
@@ -45,6 +46,12 @@ export interface FakeVault {
   deal?: Partial<ClaimDeal>;
   /** Overrides for one actor's mandate, keyed by lowercase address. */
   mandates?: Record<string, Partial<ClaimMandate>>;
+  /** The key the registry shows for this wallet. Unset or null: none published. */
+  publishedKey?: string | null;
+  /** Makes the registry read fail, as a dropped connection does. */
+  keyCheckFails?: boolean;
+  /** Each derived key the page checked against the registry, in order. */
+  checkedKeys?: string[];
 }
 
 /** A vault stand-in. Tests change the state between refreshes to move the head, notes, and grants. */
@@ -74,6 +81,11 @@ export function fakeClaimReader(init: FakeVault) {
       revoked: state.revoked,
       ...state.mandates?.[actor.toLowerCase()],
     }),
+    publishedKeyCheck: async (_wallet, derivedPublicKey): Promise<PublishedKeyCheck> => {
+      state.checkedKeys?.push(derivedPublicKey);
+      if (state.keyCheckFails) throw new Error("rpc unavailable");
+      return comparePublishedKey(state.publishedKey ?? null, derivedPublicKey);
+    },
   };
   return { reader, getLogs, state };
 }

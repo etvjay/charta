@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import { SigningKey, ZeroAddress, type Signer } from "ethers";
-import { lookupNoteKey, lookupWallet, parseNoteKey, publishNoteKey, walletForKey } from "./registry";
+import { checkPublishedKey, lookupNoteKey, lookupWallet, parseNoteKey, publishNoteKey, walletForKey } from "./registry";
 import type { ChainConfig } from "../chain/vault";
 
 // Test values only. No key here holds funds. The digest and signature match NoteKeyRegistry.t.sol (see noteKey.test.ts).
@@ -162,5 +162,44 @@ describe("walletForKey", () => {
       walletForKey({ config: CONFIG, publicKey: "0x" + PUBLIC_KEY.slice(2).toUpperCase(), contractFactory: f.contractFactory as never, read: READ_ONCE })
     ).resolves.toBe(WALLET);
     expect(f.contract.walletOf).toHaveBeenCalledWith(PUBLIC_KEY);
+  });
+});
+
+describe("checkPublishedKey", () => {
+  const check = (contractFactory: unknown, derivedPublicKey = PUBLIC_KEY) =>
+    checkPublishedKey({ provider: {} as never, registry: REGISTRY, wallet: WALLET, derivedPublicKey, contractFactory: contractFactory as never });
+
+  it("reports none when the registry has no key for the wallet", async () => {
+    const f = fakeRegistry({ noteKeyOf: "0x" });
+    await expect(check(f.contractFactory)).resolves.toEqual({ state: "none" });
+  });
+
+  it("reports match when the registry shows the same key in another letter case", async () => {
+    const f = fakeRegistry({ noteKeyOf: "0x" + PUBLIC_KEY.slice(2).toUpperCase() });
+    await expect(check(f.contractFactory)).resolves.toEqual({ state: "match" });
+  });
+
+  it("reports different, with the key the registry shows, when it is another key", async () => {
+    const other = "0x02" + "ab".repeat(32);
+    const f = fakeRegistry({ noteKeyOf: other });
+    await expect(check(f.contractFactory)).resolves.toEqual({ state: "different", publishedKey: other });
+  });
+
+  it("reads the key for this wallet, and sends nothing", async () => {
+    const f = fakeRegistry();
+    await check(f.contractFactory);
+    expect(f.contract.noteKeyOf).toHaveBeenCalledWith(WALLET);
+    expect(f.publish).not.toHaveBeenCalled();
+  });
+
+  it("rejects when the registry read fails, so a failed read is never read as none", async () => {
+    const contract = {
+      noteKeyOf: vi.fn(async () => {
+        throw new Error("rpc down");
+      }),
+      walletOf: vi.fn(),
+      publish: vi.fn(),
+    };
+    await expect(check(() => contract)).rejects.toThrow("rpc down");
   });
 });

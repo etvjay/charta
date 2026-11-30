@@ -3,6 +3,7 @@ import { withReadRetry, type ReadNetwork } from "../chain/readRpc";
 import type { ChainConfig } from "../chain/vault";
 import { scanVaultLogs, type BlockRange, type LogFilter } from "./discovery";
 import { findIncomingNotes, type IncomingNote } from "./incoming";
+import { checkPublishedKey, type PublishedKeyCheck } from "./registry";
 import type { Note } from "./notes";
 import { VAULT_READ_ABI, decodeVaultLogs, type DecodedFunded, type DecodedGrant } from "./vaultRead";
 
@@ -28,7 +29,7 @@ export interface ClaimRow {
   status: ClaimStatus;
 }
 
-/** The chain reads a claim scan makes. The page builds one from RPC, and tests build one from fixtures. */
+/** The chain reads the claims page makes. The page builds one from RPC, and tests build one from fixtures. */
 export interface ClaimReader {
   head(): Promise<number>;
   getLogs(filter: LogFilter): Promise<Log[]>;
@@ -36,6 +37,8 @@ export interface ClaimReader {
   isNullifierSpent(nullifier: string): Promise<boolean>;
   getDeal(dealId: string): Promise<ClaimDeal>;
   getMandate(dealId: string, actor: string): Promise<ClaimMandate>;
+  /** What the registry shows for this wallet, against the note key it derives now. A failed read rejects. */
+  publishedKeyCheck(wallet: string, derivedPublicKey: string): Promise<PublishedKeyCheck>;
 }
 
 /** What the page keeps between refreshes, in session state. A scan resumes after `scannedTo`. */
@@ -161,7 +164,7 @@ export async function refreshClaims({
 }
 
 /** The chain reads a claim scan makes on QIE, through the read endpoints with retry. */
-export function vaultClaimReader(chain: Pick<ChainConfig, "chainId" | "vault">): ClaimReader {
+export function vaultClaimReader(chain: Pick<ChainConfig, "chainId" | "vault" | "noteKeyRegistry">): ClaimReader {
   if (chain.chainId !== 1983 && chain.chainId !== 1990) throw new Error("Notes can only be read on QIE Testnet or QIE Mainnet.");
   const network: ReadNetwork = chain.chainId === 1990 ? "mainnet" : "testnet";
   const onVault = <T>(run: (vault: Contract) => Promise<T>) =>
@@ -192,5 +195,10 @@ export function vaultClaimReader(chain: Pick<ChainConfig, "chainId" | "vault">):
           revoked: Boolean(mandate.revoked),
         };
       }),
+    publishedKeyCheck: (wallet, derivedPublicKey) => {
+      const registry = chain.noteKeyRegistry;
+      if (!registry) throw new Error("This network has no note key registry yet.");
+      return withReadRetry(network, (provider) => checkPublishedKey({ provider, registry, wallet, derivedPublicKey }));
+    },
   };
 }

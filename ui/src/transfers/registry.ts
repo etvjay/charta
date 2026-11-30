@@ -93,6 +93,36 @@ export async function walletForKey({
   return withReadRetry(readNetworkFor(config.chainId), (provider) => lookupWallet({ provider, registry, publicKey: key, contractFactory }), read);
 }
 
+/** What the registry shows for a wallet, compared with the note key that wallet derives now. */
+export type PublishedKeyCheck = { state: "none" } | { state: "match" } | { state: "different"; publishedKey: string };
+
+/** Compares the key the registry shows (lowercase, or null for none) with the wallet's derived compressed key. */
+export function comparePublishedKey(published: string | null, derivedPublicKey: string): PublishedKeyCheck {
+  if (published === null) return { state: "none" };
+  if (published === derivedPublicKey.toLowerCase()) return { state: "match" };
+  return { state: "different", publishedKey: published };
+}
+
+/**
+ * Compares the key the registry shows for a wallet with the key the wallet derives now. A failed read rejects, so the
+ * caller can hold claims instead of reading the failure as no key.
+ */
+export async function checkPublishedKey({
+  provider,
+  registry,
+  wallet,
+  derivedPublicKey,
+  contractFactory = defaultFactory,
+}: {
+  provider: Provider;
+  registry: string;
+  wallet: string;
+  derivedPublicKey: string;
+  contractFactory?: RegistryFactory;
+}): Promise<PublishedKeyCheck> {
+  return comparePublishedKey(await lookupNoteKey({ provider, registry, wallet, contractFactory }), derivedPublicKey);
+}
+
 /** The read network for a chain id. The registry is on QIE Testnet and QIE Mainnet only. */
 function readNetworkFor(chainId: number): ReadNetwork {
   if (chainId === 1990) return "mainnet";

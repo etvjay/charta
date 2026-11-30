@@ -8,7 +8,7 @@ import { decryptNote, noteCommitment, type Note } from "../../transfers/notes";
 import { zkFilesAvailable } from "../../transfers/prove";
 import { refreshClaims, type ClaimRow, type ClaimScan } from "../../transfers/claims";
 import { assertStableSigning } from "../../transfers/noteKey";
-import { parseNoteKey } from "../../transfers/registry";
+import { parseNoteKey, type PublishedKeyCheck } from "../../transfers/registry";
 import { creatorDealsWithoutSecrets, recoverCreatorNotes } from "../../transfers/recovery";
 import { MAX_LIVE_RECIPIENTS, SEND_REASONS, checkSend, liveRecipientsWithRevoke, recordSend, sendRecords, type LiveRecipient } from "../../transfers/recipients";
 import type { IncomingNote } from "../../transfers/incoming";
@@ -66,7 +66,10 @@ interface KeyLookup {
 }
 
 const NOT_PUBLISHED = "No wallet is published for this key. Ask the recipient to publish their key first.";
-const LOOKUP_FAILED = "Could not read the note key registry. Try again.";
+/** Shown where the registry could not be read. Claims wait for a read that works, and Refresh tries again. */
+const REGISTRY_UNREADABLE = "Could not read the note key registry. Try again.";
+const KEY_DIFFERS = "Your published note key differs from the key this wallet derives now. Claims are blocked for notes sent to the published key.";
+const NO_KEY_PUBLISHED = "No note key is published for this wallet yet. Publish it so senders can find you.";
 
 function NoteCard({
   note,
@@ -99,7 +102,7 @@ function NoteCard({
     let live = true;
     onLookup(key).then(
       (wallet) => live && setLookup({ key, wallet, error: "" }),
-      () => live && setLookup({ key, wallet: null, error: LOOKUP_FAILED })
+      () => live && setLookup({ key, wallet: null, error: REGISTRY_UNREADABLE })
     );
     return () => {
       live = false;
@@ -188,6 +191,9 @@ export function TransfersPage() {
   const [claimError, setClaimError] = useState("");
   const [recipientView, setRecipientView] = useState<{ dealId: string; legIndex: number; rows: LiveRecipient[] } | null>(null);
   const [published, setPublished] = useState<string | null>(null);
+  /** The registry check for the wallet, note key and chain it was made for. */
+  const [keyCheck, setKeyCheck] = useState<{ key: string; check: PublishedKeyCheck | { state: "unknown" } } | null>(null);
+  const [checkRound, setCheckRound] = useState(0);
   const busy = step !== null;
   const registry = Boolean(s.chain.noteKeyRegistry);
   /** The wallet the chain published for a note key. A failed read rejects, so the field can say so. */
@@ -251,6 +257,22 @@ export function TransfersPage() {
     void scanForClaims();
   }, [scanKey]);
 
+  // Checks the published note key on connect, after the key is derived, after a publish, and on Refresh.
+  useEffect(() => {
+    if (!s.address || !s.noteKey || !s.chain.noteKeyRegistry) return;
+    const key = scanKey;
+    let live = true;
+    s.claimReader()
+      .publishedKeyCheck(s.address, s.noteKey.publicKey)
+      .then(
+        (check) => live && setKeyCheck({ key, check }),
+        () => live && setKeyCheck({ key, check: { state: "unknown" } })
+      );
+    return () => {
+      live = false;
+    };
+  }, [scanKey, published, checkRound]);
+
   /** Deals made before the change. Their first note cannot be rebuilt from the key, so the page says so. */
   const legacyDeals = useMemo(
     () =>
@@ -263,6 +285,23 @@ export function TransfersPage() {
   /** This wallet's own notes, by commitment. The scan finds them too, so Notes for you leaves them out. */
   const ownCommitments = useMemo(() => new Set(s.notes.map((n) => noteCommitment(n))), [s.notes]);
   const notesForYou = claimRows?.filter((row) => !ownCommitments.has(row.note.commitment)) ?? null;
+  /** Why claims are held for this wallet, or null when they may be offered. A check still running holds them too. */
+  const keyNow = keyCheck?.key === scanKey ? keyCheck.check : null;
+  const claimsHeld = !registry
+    ? null
+    : keyNow === null
+      ? "Checking the published note key…"
+      : keyNow.state === "different"
+        ? KEY_DIFFERS
+        : keyNow.state === "unknown"
+          ? REGISTRY_UNREADABLE
+          : null;
+
+  /** Re-reads the notes and checks the published key again, so a registry read that failed can be retried. */
+  const refresh = () => {
+    setCheckRound((n) => n + 1);
+    void scanForClaims();
+  };
 
   /** The live recipients on a deal, each with whether Revoke is offered for it. */
   async function loadRecipients(creator: string, dealId: string, legIndex: number, grants: Array<{ actor: string }>): Promise<LiveRecipient[]> {
@@ -424,7 +463,9 @@ export function TransfersPage() {
     ? "Publishing is not available on this network yet. Senders use your card."
     : published === publishKey
       ? "Published. Senders can now find this wallet with your note key."
-      : "After this, senders can find this wallet from your note key alone.";
+      : keyCheck?.key === scanKey && keyCheck.check.state === "none"
+        ? NO_KEY_PUBLISHED
+        : "After this, senders can find this wallet from your note key alone.";
 
   return (
     <section>
@@ -479,7 +520,7 @@ export function TransfersPage() {
       ) : (
         <>
           {scanning && <p className="app-status">Checking the chain for notes…</p>}
-          {notesForYou && <ClaimList rows={notesForYou} busy={busy} onClaim={claim} />}
+          {notesForYou && <ClaimList rows={notesForYou} busy={busy} held={claimsHeld} onClaim={claim} />}
           {s.claimScan?.chainId === s.chain.chainId && s.claimScan.failedRanges.length > 0 && (
             <p role="status" className="app-warn">
               Some blocks could not be read. Refresh to try again.
@@ -491,7 +532,7 @@ export function TransfersPage() {
             </p>
           )}
           <div className="app-row">
-            <button type="button" className="btn btn-outline" disabled={busy || scanning} onClick={() => void scanForClaims()}>
+            <button type="button" className="btn btn-outline" disabled={busy || scanning} onClick={refresh}>
               Refresh
             </button>
           </div>
