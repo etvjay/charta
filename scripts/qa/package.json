@@ -1,0 +1,10 @@
+{
+  "name": "charta-qa-harness",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Stub-wallet QA scripts for the hosted Charta UI on QIE testnet (1983) and mainnet (1990).",
+  "license": "MIT",
+  "dependencies": {
+    "puppeteer-core": "25.19.0"
+  }
+}

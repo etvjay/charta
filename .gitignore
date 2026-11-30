@@ -12,3 +12,5 @@ circuits/node_modules/
 circuits/build/*
 !circuits/build/*_plonk_vk.json
 !circuits/build/*_PlonkVerifier.sol
+# QA harness outputs (run results; key files never belong in the repo)
+scripts/qa/out/
