@@ -201,9 +201,13 @@ describe("gasArgs", () => {
 });
 
 describe("FALLBACK_GAS", () => {
-  // Gas used by each write in the stub-wallet QA run on QIE Testnet (2026-11-30), and by the note key publish (publish-note-key-gas.mjs). Each fallback must cover at least twice.
-  const MEASURED = { approve: 46119n, createDeal: 239183n, grantMandate: 122367n, approveTransfer: 135996n, zkTransfer: 504093n, zkClaim: 429653n, mint: 34050n, publishNoteKey: 120673n };
+  // Gas used by each write in the stub-wallet QA run on QIE Testnet (2026-11-30), by the note key publish (publish-note-key-gas.mjs), and by the revoke in two-wallet QA run 4. Each fallback must cover at least twice.
+  const MEASURED = { approve: 46119n, createDeal: 239183n, grantMandate: 122367n, approveTransfer: 135996n, zkTransfer: 504093n, zkClaim: 429653n, mint: 34050n, publishNoteKey: 120673n, revokeMandate: 38866n };
   it.each(Object.keys(MEASURED) as (keyof typeof MEASURED)[])("%s covers at least twice the measured gas", (key) => {
     expect(FALLBACK_GAS[key]).toBeGreaterThanOrEqual(2n * MEASURED[key]);
+  });
+  // QIE bills at least half the gas limit, so a fallback far above twice the measured gas overcharges every wallet that uses it.
+  it("revokeMandate stays within twice its measured gas, rounded up to 1,000", () => {
+    expect(FALLBACK_GAS.revokeMandate).toBeLessThanOrEqual(2n * MEASURED.revokeMandate + 1000n);
   });
 });

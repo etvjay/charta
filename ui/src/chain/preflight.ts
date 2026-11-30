@@ -87,15 +87,13 @@ export const GAS_MARGIN = 2n;
 
 /**
  * Fixed limits, used only when the official RPC cannot estimate a call. Each is at least twice the gas measured for that write
- * on QIE Testnet (see docs/handoffs/QIE-WALLET-GAS-ESTIMATE-2026-11-30.md and docs/handoffs/RECIPIENT-CLAIM-QA-2026-11-30.md for publishNoteKey).
- * revokeMandate has no measurement yet: its limit is an
- * estimate from the EVM gas schedule, to be replaced by a measured revoke during testnet QA.
+ * on QIE Testnet (see docs/handoffs/QIE-WALLET-GAS-ESTIMATE-2026-11-30.md and docs/handoffs/RECIPIENT-CLAIM-QA-2026-11-30.md for publishNoteKey and revokeMandate).
  */
 export const FALLBACK_GAS = {
   approve: 100000n,
   createDeal: 480000n,
   grantMandate: 250000n,
-  revokeMandate: 120000n,
+  revokeMandate: 78000n,
   approveTransfer: 280000n,
   zkTransfer: 1020000n,
   zkClaim: 870000n,
