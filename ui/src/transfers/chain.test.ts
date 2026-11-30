@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Wallet } from "ethers";
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -11,6 +11,12 @@ import type { ClaimInput, JoinSplitInput } from "./prove";
 const config = { chainId: 1983, vault: "0x" + "aa".repeat(20), token: "0x" + "bb".repeat(20) };
 const CLAIM_WASM = "/home/ubuntu/qie/circuits/build/deal_claim_js/deal_claim.wasm";
 const WASM = "/home/ubuntu/qie/circuits/build/joinsplit_js/joinsplit.wasm";
+beforeEach(() => {
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, error: { code: -32000, message: "unavailable" } }))));
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 function fakeContracts(allowance = 0n, failFirst: string[] = []) {
   const calls: { name: string; args: unknown[] }[] = [];
@@ -210,6 +216,13 @@ describe("wallet writes when the wallet cannot estimate gas", () => {
     expect(calls[1].args.at(-1)).toEqual({ gasLimit: FALLBACK_GAS.approve });
     expect(calls[3].args.at(-1)).toEqual({ gasLimit: FALLBACK_GAS.createDeal });
     expect(calls[5].args.at(-1)).toEqual({ gasLimit: FALLBACK_GAS.grantMandate });
+  });
+
+  it("sends the approval with twice the gas the official RPC estimates", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: "0xb427" }))));
+    const { calls, factory } = fakeContracts(0n, ["approve"]);
+    await createConfidentialDeal({ signer: Wallet.createRandom(), config, amountBaseUnits: "42000000", expiresAt: 1900000000, contractFactory: factory });
+    expect(calls[1].args.at(-1)).toEqual({ gasLimit: 92238n });
   });
 
   it("splitNote retries the approval and the transfer with their fixed gas limits", async () => {

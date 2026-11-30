@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { FALLBACK_GAS, gasArgs, preflight, sendWithGasFallback } from "./preflight";
+import { id } from "ethers";
+import { FALLBACK_GAS, gasArgs, officialFit, officialGasLimit, preflight, sendWithGasFallback } from "./preflight";
 
 const config = { chainId: 1983, vault: "0x" + "11".repeat(20), token: "0x" + "22".repeat(20) };
 
@@ -103,8 +104,92 @@ describe("sendWithGasFallback", () => {
     expect(err).toBeInstanceOf(Error);
     expect(err.message).toMatch(/internal error/);
     expect(err.message).toMatch(/insufficient funds for gas \* price \+ value/);
-    expect(err.message).toMatch(/fixed gas limit/);
+    expect(err.message).toMatch(/with a gas limit/);
     expect(err.message).not.toMatch(/transaction=|action=|0xc5d6cb/);
+  });
+});
+
+describe("officialGasLimit", () => {
+  const from = "0x" + "cc".repeat(20);
+  const answer = (body: unknown) => {
+    const calls: { url: string; body: { method: string; params: unknown[] } }[] = [];
+    const fetchFn = (async (url: string, init: RequestInit) => {
+      calls.push({ url, body: JSON.parse(String(init.body)) });
+      return new Response(JSON.stringify(body));
+    }) as never;
+    return { calls, fetchFn };
+  };
+
+  it("returns twice the gas the official RPC estimates, for this call from the signer", async () => {
+    const { calls, fetchFn } = answer({ jsonrpc: "2.0", id: 1, result: "0xb427" });
+    await expect(officialGasLimit(1983, { from, to: config.token, data: "0x095ea7b3" }, fetchFn)).resolves.toBe(92238n);
+    expect(calls[0].url).toBe("https://rpc4testnet.qie.digital/");
+    expect(calls[0].body.method).toBe("eth_estimateGas");
+    expect(calls[0].body.params[0]).toEqual({ from, to: config.token, data: "0x095ea7b3" });
+  });
+
+  it("asks the mainnet RPC on chain 1990", async () => {
+    const { calls, fetchFn } = answer({ jsonrpc: "2.0", id: 1, result: "0xb427" });
+    await officialGasLimit(1990, { from, to: config.token, data: "0x" }, fetchFn);
+    expect(calls[0].url).toBe("https://rpc1mainnet.qie.digital/");
+  });
+
+  it("returns null when the RPC answers with an error", async () => {
+    const { fetchFn } = answer({ jsonrpc: "2.0", id: 1, error: { code: 3, message: "execution reverted" } });
+    await expect(officialGasLimit(1983, { from, to: config.token, data: "0x" }, fetchFn)).resolves.toBeNull();
+  });
+
+  it("returns null when the RPC cannot be reached or the chain has no official RPC", async () => {
+    const down = (async () => {
+      throw new TypeError("fetch failed");
+    }) as never;
+    await expect(officialGasLimit(1983, { from, to: config.token, data: "0x" }, down)).resolves.toBeNull();
+    await expect(officialGasLimit(999, { from, to: config.token, data: "0x" }, down)).resolves.toBeNull();
+  });
+});
+
+describe("officialFit", () => {
+  it("estimates the call as its ABI encodes it", async () => {
+    const seen: { params: { data: string }[] }[] = [];
+    const fetchFn = (async (_url: string, init: RequestInit) => {
+      seen.push(JSON.parse(String(init.body)));
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: "0x64" }));
+    }) as never;
+    const fit = officialFit(1983, "0x" + "cc".repeat(20), config.token, ["function approve(address spender, uint256 amount) returns (bool)"], "approve", [config.vault, 5n], fetchFn);
+    await expect(fit()).resolves.toBe(200n);
+    expect(seen[0].params[0].data.slice(0, 10)).toBe(id("approve(address,uint256)").slice(0, 10));
+  });
+});
+
+describe("sendWithGasFallback with a fitted limit", () => {
+  const noEstimate = () => Object.assign(new Error("missing revert data"), { code: "CALL_EXCEPTION", data: null });
+
+  it("retries with the fitted limit instead of the fixed one", async () => {
+    const send = vi.fn().mockRejectedValueOnce(noEstimate()).mockResolvedValueOnce("0xhash");
+    const fit = vi.fn(async () => 92238n);
+    await expect(sendWithGasFallback(send, 777n, fit)).resolves.toBe("0xhash");
+    expect(send).toHaveBeenNthCalledWith(2, { gasLimit: 92238n });
+  });
+
+  it("uses the fixed limit when the fit cannot say", async () => {
+    const send = vi.fn().mockRejectedValueOnce(noEstimate()).mockResolvedValueOnce("0xhash");
+    await expect(sendWithGasFallback(send, 777n, async () => null)).resolves.toBe("0xhash");
+    expect(send).toHaveBeenNthCalledWith(2, { gasLimit: 777n });
+  });
+
+  it("uses the fixed limit when the fit throws", async () => {
+    const send = vi.fn().mockRejectedValueOnce(noEstimate()).mockResolvedValueOnce("0xhash");
+    await expect(sendWithGasFallback(send, 777n, async () => {
+      throw new Error("rpc down");
+    })).resolves.toBe("0xhash");
+    expect(send).toHaveBeenNthCalledWith(2, { gasLimit: 777n });
+  });
+
+  it("does not fit when the wallet can estimate", async () => {
+    const send = vi.fn(async () => "0xhash");
+    const fit = vi.fn(async () => 1n);
+    await expect(sendWithGasFallback(send, 777n, fit)).resolves.toBe("0xhash");
+    expect(fit).not.toHaveBeenCalled();
   });
 });
 

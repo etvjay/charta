@@ -1,6 +1,6 @@
 import { Contract, isAddress, type Signer } from "ethers";
 import type { ChainConfig } from "../chain/vault";
-import { FALLBACK_GAS, gasArgs, preflight, sendWithGasFallback } from "../chain/preflight";
+import { FALLBACK_GAS, gasArgs, officialFit, preflight, sendWithGasFallback } from "../chain/preflight";
 import { computeDealId, encryptNote, noteCommitment, noteNullifier, notesHash, randomDealSalt, randomFieldElement, type Note } from "./notes";
 import { proveClaim, proveJoinSplit, type ClaimInput, type JoinSplitInput } from "./prove";
 
@@ -85,19 +85,31 @@ export async function createConfidentialDeal({
 
   if ((await token.allowance(owner, config.vault)) < amount) {
     onStep?.("approve");
-    const tx = await sendWithGasFallback((o) => token.approve(config.vault, amount, ...gasArgs(o)), FALLBACK_GAS.approve);
+    const approveArgs = [config.vault, amount] as const;
+    const tx = await sendWithGasFallback(
+      (o) => token.approve(...approveArgs, ...gasArgs(o)),
+      FALLBACK_GAS.approve,
+      officialFit(config.chainId, owner, config.token, TOKEN_ABI, "approve", approveArgs)
+    );
     await tx.wait();
     txHashes.push(tx.hash);
   }
   onStep?.("create");
+  const createArgs = [dealId, dealSalt, commitment, amount, expiresAt, [commitment], [1]] as const;
   const create = await sendWithGasFallback(
-    (o) => vault.createAndFundDeal(dealId, dealSalt, commitment, amount, expiresAt, [commitment], [1], ...gasArgs(o)),
-    FALLBACK_GAS.createDeal
+    (o) => vault.createAndFundDeal(...createArgs, ...gasArgs(o)),
+    FALLBACK_GAS.createDeal,
+    officialFit(config.chainId, owner, config.vault, VAULT_ABI, "createAndFundDeal", createArgs)
   );
   await create.wait();
   txHashes.push(create.hash);
   onStep?.("mandate");
-  const grant = await sendWithGasFallback((o) => vault.grantMandate(dealId, owner, 1n, amount, expiresAt, ...gasArgs(o)), FALLBACK_GAS.grantMandate);
+  const grantArgs = [dealId, owner, 1n, amount, expiresAt] as const;
+  const grant = await sendWithGasFallback(
+    (o) => vault.grantMandate(...grantArgs, ...gasArgs(o)),
+    FALLBACK_GAS.grantMandate,
+    officialFit(config.chainId, owner, config.vault, VAULT_ABI, "grantMandate", grantArgs)
+  );
   await grant.wait();
   txHashes.push(grant.hash);
   return { note, dealId, txHashes };
@@ -154,7 +166,12 @@ export async function splitNote({
 
   onStep?.("approve-transfer");
   const digest = await vault.joinSplitApprovalDigest(note.dealId, note.legIndex, inCommitment, inNullifier, [out0, out1], [enc0, enc1]);
-  const approve = await sendWithGasFallback((o) => vault.approveTransfer(note.dealId, note.legIndex, digest, ...gasArgs(o)), FALLBACK_GAS.approveTransfer);
+  const approveArgs = [note.dealId, note.legIndex, digest] as const;
+  const approve = await sendWithGasFallback(
+    (o) => vault.approveTransfer(...approveArgs, ...gasArgs(o)),
+    FALLBACK_GAS.approveTransfer,
+    officialFit(config.chainId, owner, config.vault, VAULT_ABI, "approveTransfer", approveArgs)
+  );
   await approve.wait();
 
   onStep?.("prove");
@@ -179,9 +196,11 @@ export async function splitNote({
   });
 
   onStep?.("send");
+  const transferArgs = [note.dealId, note.legIndex, inCommitment, inNullifier, [out0, out1], [enc0, enc1], proof] as const;
   const tx = await sendWithGasFallback(
-    (o) => vault.transferConfidentialNoteWithZKProof(note.dealId, note.legIndex, inCommitment, inNullifier, [out0, out1], [enc0, enc1], proof, ...gasArgs(o)),
-    FALLBACK_GAS.zkTransfer
+    (o) => vault.transferConfidentialNoteWithZKProof(...transferArgs, ...gasArgs(o)),
+    FALLBACK_GAS.zkTransfer,
+    officialFit(config.chainId, owner, config.vault, VAULT_ABI, "transferConfidentialNoteWithZKProof", transferArgs)
   );
   await tx.wait();
   return { sent, change, txHash: tx.hash, approveTxHash: approve.hash };
@@ -203,12 +222,18 @@ export async function withdrawNote({
 }: Common & { note: Note; onStep?: (s: Step) => void; prover?: ClaimProver }): Promise<WithdrawResult> {
   await preflight(signer, config, [{ address: config.vault, label: "Charta vault" }]);
   const vault = contractFactory(config.vault, VAULT_ABI, signer) as VaultLike;
+  const owner = await signer.getAddress();
   const commitment = noteCommitment(note);
   const nullifier = noteNullifier(commitment, note.secret);
 
   onStep?.("approve-transfer");
   const digest = await vault.claimApprovalDigest(note.dealId, note.legIndex, commitment, nullifier, note.stealthAddress, BigInt(note.amountBaseUnits));
-  const approve = await sendWithGasFallback((o) => vault.approveTransfer(note.dealId, note.legIndex, digest, ...gasArgs(o)), FALLBACK_GAS.approveTransfer);
+  const approveArgs = [note.dealId, note.legIndex, digest] as const;
+  const approve = await sendWithGasFallback(
+    (o) => vault.approveTransfer(...approveArgs, ...gasArgs(o)),
+    FALLBACK_GAS.approveTransfer,
+    officialFit(config.chainId, owner, config.vault, VAULT_ABI, "approveTransfer", approveArgs)
+  );
   await approve.wait();
 
   onStep?.("prove");
@@ -224,9 +249,11 @@ export async function withdrawNote({
   });
 
   onStep?.("send");
+  const claimArgs = [note.dealId, note.legIndex, commitment, nullifier, note.stealthAddress, BigInt(note.amountBaseUnits), proof, publicInputs] as const;
   const tx = await sendWithGasFallback(
-    (o) => vault.claimWithZKProof(note.dealId, note.legIndex, commitment, nullifier, note.stealthAddress, BigInt(note.amountBaseUnits), proof, publicInputs, ...gasArgs(o)),
-    FALLBACK_GAS.zkClaim
+    (o) => vault.claimWithZKProof(...claimArgs, ...gasArgs(o)),
+    FALLBACK_GAS.zkClaim,
+    officialFit(config.chainId, owner, config.vault, VAULT_ABI, "claimWithZKProof", claimArgs)
   );
   await tx.wait();
   return { txHash: tx.hash, approveTxHash: approve.hash };
@@ -243,7 +270,12 @@ export async function mintTestQusdc({
   await preflight(signer, config, [{ address: config.token, label: "test QUSDC token" }]);
   const token = contractFactory(config.token, ["function mint(address to, uint256 amount)"], signer) as { mint(...a: unknown[]): Promise<Tx> };
   const to = await signer.getAddress();
-  const tx = await sendWithGasFallback((o) => token.mint(to, BigInt(amountBaseUnits), ...gasArgs(o)), FALLBACK_GAS.mint);
+  const mintArgs = [to, BigInt(amountBaseUnits)] as const;
+  const tx = await sendWithGasFallback(
+    (o) => token.mint(...mintArgs, ...gasArgs(o)),
+    FALLBACK_GAS.mint,
+    officialFit(config.chainId, to, config.token, ["function mint(address to, uint256 amount)"], "mint", mintArgs)
+  );
   await tx.wait();
   return { txHash: tx.hash };
 }

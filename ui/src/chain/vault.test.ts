@@ -1,6 +1,6 @@
 // @vitest-environment node
-import { describe, expect, it, vi } from "vitest";
-import { Wallet, TypedDataEncoder, verifyTypedData, ZeroHash } from "ethers";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Wallet, TypedDataEncoder, id, verifyTypedData, ZeroHash } from "ethers";
 import { approveTransfer, fundDeal, grantMandate, signClaim, CLAIM_TYPES } from "./vault";
 import { FALLBACK_GAS } from "./preflight";
 
@@ -16,6 +16,14 @@ const deal = {
   commitments: ["0x" + "44".repeat(32), "0x" + "55".repeat(32)],
   legThresholds: [1, 2],
 };
+
+const rpcDown = () => vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, error: { code: -32000, message: "unavailable" } })));
+beforeEach(() => {
+  vi.stubGlobal("fetch", rpcDown());
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 function fakeContracts() {
   const calls: string[] = [];
@@ -65,7 +73,7 @@ describe("approve when the wallet cannot estimate gas", () => {
     const f = fakeContracts();
     f.token.approve.mockRejectedValueOnce(noData);
     const out = await fundDeal({ signer: fakeSigner, config: cfg, deal, contractFactory: f.contractFactory as never });
-    expect(f.token.approve).toHaveBeenNthCalledWith(2, cfg.vault, 43500000n, { gasLimit: 120000n });
+    expect(f.token.approve).toHaveBeenNthCalledWith(2, cfg.vault, 43500000n, { gasLimit: FALLBACK_GAS.approve });
     expect(out.fundTxHash).toBe("0xfund");
   });
 
@@ -74,6 +82,33 @@ describe("approve when the wallet cannot estimate gas", () => {
     f.token.approve.mockRejectedValue(Object.assign(new Error("reverted"), { code: "CALL_EXCEPTION", data: "0x08c379a0" }));
     await expect(fundDeal({ signer: fakeSigner, config: cfg, deal, contractFactory: f.contractFactory as never })).rejects.toThrow(/reverted/);
     expect(f.token.approve).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("gas from the official RPC when the wallet cannot estimate", () => {
+  const noData = () => Object.assign(new Error("missing revert data"), { code: "CALL_EXCEPTION", data: null });
+  const rpcSays = (result: string) => vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result })));
+
+  it("retries approve with twice the gas the official RPC estimates", async () => {
+    vi.stubGlobal("fetch", rpcSays("0xb427"));
+    const f = fakeContracts();
+    f.token.approve.mockRejectedValueOnce(noData());
+    await fundDeal({ signer: fakeSigner, config: cfg, deal, contractFactory: f.contractFactory as never });
+    expect(f.token.approve).toHaveBeenLastCalledWith(cfg.vault, 43500000n, { gasLimit: 92238n });
+  });
+
+  it("asks the official RPC for the funding call, from the signer to the vault", async () => {
+    const fetchMock = rpcSays("0x45d10");
+    vi.stubGlobal("fetch", fetchMock);
+    const f = fakeContracts();
+    f.vaultC.createAndFundDeal.mockRejectedValueOnce(noData());
+    await fundDeal({ signer: fakeSigner, config: cfg, deal, contractFactory: f.contractFactory as never });
+    const [url, init] = fetchMock.mock.calls[0];
+    const body = JSON.parse(String(init?.body));
+    expect(url).toBe("https://rpc4testnet.qie.digital/");
+    expect(body.params[0]).toMatchObject({ from: "0x" + "cc".repeat(20), to: cfg.vault });
+    expect(body.params[0].data.slice(0, 10)).toBe(id("createAndFundDeal(bytes32,bytes32,bytes32,uint256,uint64,bytes32[],uint8[])").slice(0, 10));
+    expect(f.vaultC.createAndFundDeal).toHaveBeenLastCalledWith(deal.dealIdBytes32, deal.dealSalt, deal.dealRoot, 43500000n, 1900000000, deal.commitments, deal.legThresholds, { gasLimit: 571936n });
   });
 });
 

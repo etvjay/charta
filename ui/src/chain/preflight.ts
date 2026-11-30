@@ -1,4 +1,4 @@
-import type { Signer } from "ethers";
+import { Interface, type Signer } from "ethers";
 import type { ChainConfig } from "./vault";
 
 const QIE_RPC: Record<number, { name: string; rpc: string }> = {
@@ -82,20 +82,59 @@ async function blockHeights(provider: WalletProvider, chainId: number, fetchFn: 
   return ` For support: your wallet's node is at block ${mine ?? "unknown"}, the official QIE RPC is at block ${ourHeight ?? "unknown"}.`;
 }
 
+/** The gas limit is this many times the gas the official RPC estimates for the call. QIE bills at least half the limit, so 2x costs about what the call uses. */
+export const GAS_MARGIN = 2n;
+
 /**
- * Gas limits for a wallet that cannot estimate a call. Each is at least twice the gas the call used when measured, so a limit is
- * never the reason a transaction fails. On QIE Testnet a transaction is billed at least half its limit, so a generous limit
- * also costs more (see docs/handoffs/QIE-WALLET-GAS-ESTIMATE-2026-11-30.md).
+ * Fixed limits, used only when the official RPC cannot estimate a call. Each is at least twice the gas measured for that write
+ * on QIE Testnet (see docs/handoffs/QIE-WALLET-GAS-ESTIMATE-2026-11-30.md).
  */
 export const FALLBACK_GAS = {
-  approve: 120000n,
+  approve: 100000n,
   createDeal: 480000n,
   grantMandate: 250000n,
   approveTransfer: 280000n,
-  zkTransfer: 1500000n,
-  zkClaim: 1500000n,
-  mint: 150000n,
+  zkTransfer: 1020000n,
+  zkClaim: 870000n,
+  mint: 70000n,
 } as const;
+
+/**
+ * Gas for a call, as the official QIE RPC estimates it, times GAS_MARGIN. The estimate comes from our side, not the wallet, so it
+ * works when the wallet cannot estimate. Null when the RPC cannot answer, so the caller uses FALLBACK_GAS.
+ */
+export async function officialGasLimit(
+  chainId: number,
+  tx: { from: string; to: string; data: string },
+  fetchFn: typeof fetch = (...a) => fetch(...a)
+): Promise<bigint | null> {
+  const net = QIE_RPC[chainId];
+  if (!net) return null;
+  try {
+    const res = await fetchFn(net.rpc, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_estimateGas", params: [{ from: tx.from, to: tx.to, data: tx.data }] }),
+    });
+    const body = (await res.json()) as { result?: unknown };
+    return typeof body.result === "string" ? BigInt(body.result) * GAS_MARGIN : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A gas fit for sendWithGasFallback: estimates this contract call on the official RPC. */
+export function officialFit(
+  chainId: number,
+  from: string,
+  to: string,
+  abi: readonly string[],
+  method: string,
+  args: readonly unknown[],
+  fetchFn?: typeof fetch
+): () => Promise<bigint | null> {
+  return async () => officialGasLimit(chainId, { from, to, data: new Interface(abi).encodeFunctionData(method, args) }, fetchFn);
+}
 
 export type GasOverrides = { gasLimit: bigint };
 
@@ -121,18 +160,24 @@ function walletWords(err: unknown): string {
 
 /**
  * Some wallets cannot estimate a contract call and fail with no revert data. The estimate is the only step that failed, so
- * the same transaction is sent once more with a fixed gas limit. A real revert carries data and is not retried.
+ * the same transaction is sent once more with a gas limit: the fitted one if fit has one, else the fixed one. A real revert
+ * carries data and is not retried.
  */
-export async function sendWithGasFallback<T>(send: (overrides?: GasOverrides) => Promise<T>, fallbackGas: bigint): Promise<T> {
+export async function sendWithGasFallback<T>(
+  send: (overrides?: GasOverrides) => Promise<T>,
+  fallbackGas: bigint,
+  fit?: () => Promise<bigint | null>
+): Promise<T> {
   try {
     return await send();
   } catch (estimateErr) {
     if (!isWalletEstimateFailure(estimateErr)) throw estimateErr;
+    const fitted = fit ? await Promise.resolve().then(fit).catch(() => null) : null;
     try {
-      return await send({ gasLimit: fallbackGas });
+      return await send({ gasLimit: fitted ?? fallbackGas });
     } catch (retryErr) {
       throw new Error(
-        `Your wallet could not estimate the gas for this step ("${walletWords(estimateErr)}"). Charta retried with a fixed gas limit, but the wallet failed again ("${walletWords(retryErr)}").`
+        `Your wallet could not estimate the gas for this step ("${walletWords(estimateErr)}"). Charta sent it again with a gas limit, but the wallet failed again ("${walletWords(retryErr)}").`
       );
     }
   }
