@@ -55,9 +55,10 @@ function creatorDeals(creator: string, funded: FundedDeal[]): FundedDeal[] {
  * Deals this creator made before the change. Their first note has a random secret, so the note key cannot rebuild it
  * and a reload cannot bring it back. Only one-leg deals are checked, because the Transfers page makes only those.
  */
-export function creatorDealsWithoutSecrets({ creator, noteKeyPrivateKey, funded }: { creator: string; noteKeyPrivateKey: string; funded: FundedDeal[] }): string[] {
+export function creatorDealsWithoutSecrets({ creator, noteKeyPrivateKey, funded }: { creator: string; noteKeyPrivateKey: string | string[]; funded: FundedDeal[] }): string[] {
+  const keys = Array.isArray(noteKeyPrivateKey) ? noteKeyPrivateKey : [noteKeyPrivateKey];
   return creatorDeals(creator, funded)
-    .filter((deal) => deal.legCount === 1 && derivedFirstNote(creator, noteKeyPrivateKey, deal).commitment.toLowerCase() !== deal.dealRoot.toLowerCase())
+    .filter((deal) => deal.legCount === 1 && !keys.some((k) => derivedFirstNote(creator, k, deal).commitment.toLowerCase() === deal.dealRoot.toLowerCase()))
     .map((deal) => deal.dealId);
 }
 
@@ -73,15 +74,17 @@ export async function recoverCreatorNotes({
   vault,
 }: {
   creator: string;
-  noteKeyPrivateKey: string;
+  /** The current key first, then any legacy keys. A deal is rebuilt with the key that made it. */
+  noteKeyPrivateKey: string | string[];
   funded: FundedDeal[];
   vault: { isCommitmentActive(dealId: string, commitment: string): Promise<boolean> };
 }): Promise<Note[]> {
   const notes: Note[] = [];
+  const keys = Array.isArray(noteKeyPrivateKey) ? noteKeyPrivateKey : [noteKeyPrivateKey];
   for (const deal of creatorDeals(creator, funded)) {
-    const { note, commitment } = derivedFirstNote(creator, noteKeyPrivateKey, deal);
-    if (commitment.toLowerCase() !== deal.dealRoot.toLowerCase()) continue;
-    if (await vault.isCommitmentActive(deal.dealId, commitment)) notes.push(note);
+    const match = keys.map((k) => derivedFirstNote(creator, k, deal)).find((d) => d.commitment.toLowerCase() === deal.dealRoot.toLowerCase());
+    if (!match) continue;
+    if (await vault.isCommitmentActive(deal.dealId, match.commitment)) notes.push(match.note);
   }
   return notes;
 }

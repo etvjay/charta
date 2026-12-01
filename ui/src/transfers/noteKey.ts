@@ -1,4 +1,4 @@
-import { SigningKey, keccak256, solidityPackedKeccak256, type Signer } from "ethers";
+import { SigningKey, concat, getBytes, keccak256, solidityPackedKeccak256, toUtf8Bytes, type Signer } from "ethers";
 
 /** Opens the registry digest. Keep it in step with PUBLISH_DOMAIN in contracts/src/NoteKeyRegistry.sol. */
 const REGISTRY_DOMAIN = "Charta note key registry v1";
@@ -12,6 +12,40 @@ export interface NoteKey {
 
 export function noteKeyMessage(address: string): string {
   return `Charta note key v1\n${address.toLowerCase()}\nSigning this creates the key that reads your confidential notes. Only sign it on a Charta page you trust.`;
+}
+
+/** Domain separation for the v2 derivation, so a v2 key is never a plain hash of its signature. */
+const V2_DOMAIN = "charta/note-key/v2";
+
+/** The v2 message. It names its purpose, and says it moves no funds. */
+export function noteKeyMessageV2(address: string): string {
+  return `Charta note key v2
+${address.toLowerCase()}
+Purpose: read and recover your confidential Charta notes. This does not authorize any transaction or move any funds.
+Only sign this on a Charta page you trust.`;
+}
+
+export async function deriveNoteKeyV2(signer: Signer): Promise<NoteKey> {
+  const signature = await signer.signMessage(noteKeyMessageV2(await signer.getAddress()));
+  const privateKey = keccak256(concat([toUtf8Bytes(V2_DOMAIN), getBytes(signature)]));
+  return { privateKey, publicKey: new SigningKey(privateKey).compressedPublicKey };
+}
+
+/** The current key signs and publishes. Legacy keys only read and recover what was made with them. */
+export interface NoteKeyring {
+  current: NoteKey;
+  legacy: NoteKey[];
+}
+
+export async function deriveKeyring(signer: Signer): Promise<NoteKeyring> {
+  const current = await deriveNoteKeyV2(signer);
+  const legacy = await deriveNoteKey(signer);
+  return { current, legacy: [legacy] };
+}
+
+/** Every private key in the ring, current first. */
+export function ringPrivateKeys(ring: NoteKeyring): string[] {
+  return [ring.current.privateKey, ...ring.legacy.map((k) => k.privateKey)];
 }
 
 /** The key comes from a signature, so the same wallet always gets the same key. ECDSA signatures from standard wallets are deterministic. */

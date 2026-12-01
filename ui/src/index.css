@@ -1395,3 +1395,6 @@ a.pill:hover { background: var(--line); }
 .stat-cta .btn { white-space: nowrap; padding: 10px 18px; min-height: 40px; }
 @media (max-width: 800px) { .stat-cta { grid-column: 1 / -1; grid-template-columns: 1fr auto; align-items: center; } .stat-cta .stat-label { grid-column: 1 / -1; } .stat-cta .stat-hint { grid-column: 1 / -1; } }
 
+.device-vault .file-pick input { font-size: 14px; max-width: 220px; }
+.device-vault .app-form { margin: 0; }
+

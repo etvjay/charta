@@ -166,13 +166,14 @@ describe("TransfersPage: notes for you", () => {
       </SessionProvider>
     );
     await userEvent.setup().click(screen.getByRole("button", { name: "Switch wallet" }));
-    await screen.findByText("No notes for you yet.");
+    // The first wallet's note key is not carried over to the new wallet.
+    await screen.findByText("Create your note key to see notes sent to you.");
     await act(async () => {
       releaseFirstHead(DEPLOY_BLOCK + 1000);
       await new Promise((resolve) => setTimeout(resolve, 50));
     });
     expect(screen.queryByRole("button", { name: "Claim" })).toBeNull();
-    expect(screen.getByText("No notes for you yet.")).toBeInTheDocument();
+    expect(screen.getByText("Create your note key to see notes sent to you.")).toBeInTheDocument();
   });
 });
 

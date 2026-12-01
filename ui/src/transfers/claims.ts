@@ -133,12 +133,13 @@ export async function refreshClaims({
   reader: ClaimReader;
   chain: Pick<ChainConfig, "chainId" | "vault" | "deployBlock">;
   wallet: string;
-  noteKeyPrivateKey: string;
+  noteKeyPrivateKey: string | string[];
   nowSeconds: number;
   scan: ClaimScan | null;
 }): Promise<{ scan: ClaimScan; rows: ClaimRow[] }> {
   if (chain.deployBlock === undefined) throw new Error("This network has no deploy block, so its notes cannot be scanned.");
-  const owner = `${wallet.toLowerCase()}|${new SigningKey(noteKeyPrivateKey).compressedPublicKey.toLowerCase()}`;
+  const keys = Array.isArray(noteKeyPrivateKey) ? noteKeyPrivateKey : [noteKeyPrivateKey];
+  const owner = `${wallet.toLowerCase()}|${keys.map((k) => new SigningKey(k).compressedPublicKey.toLowerCase()).join(",")}`;
   const prev = scan && scan.chainId === chain.chainId && scan.owner === owner ? scan : emptyClaimScan(chain.chainId, owner);
   const head = await reader.head();
   const fromBlock = prev.scannedTo === null ? chain.deployBlock : prev.scannedTo + 1;

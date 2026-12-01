@@ -35,19 +35,22 @@ interface OpenedNote {
  * Decrypts an event's note and checks it against the event and the wallet. Null means skip.
  * Most envelopes are for other keys, so a failed decryption is not an error.
  */
-async function openEvent(event: IncomingEvent, owner: string, noteKeyPrivateKey: string): Promise<OpenedNote | null> {
-  try {
-    const note = await decryptNote(noteKeyPrivateKey, event.encryptedNote);
-    if (note.dealId.toLowerCase() !== event.dealId.toLowerCase()) return null;
-    if (note.legIndex !== event.legIndex) return null;
-    if (!note.secret) return null;
-    if (getAddress(note.stealthAddress) !== owner) return null;
-    const commitment = noteCommitment(note);
-    if (commitment !== event.commitment.toLowerCase()) return null;
-    return { note, commitment, nullifier: noteNullifier(commitment, note.secret) };
-  } catch {
-    return null;
+async function openEvent(event: IncomingEvent, owner: string, noteKeyPrivateKey: string | string[]): Promise<OpenedNote | null> {
+  for (const key of Array.isArray(noteKeyPrivateKey) ? noteKeyPrivateKey : [noteKeyPrivateKey]) {
+    try {
+      const note = await decryptNote(key, event.encryptedNote);
+      if (note.dealId.toLowerCase() !== event.dealId.toLowerCase()) continue;
+      if (note.legIndex !== event.legIndex) continue;
+      if (!note.secret) continue;
+      if (getAddress(note.stealthAddress) !== owner) continue;
+      const commitment = noteCommitment(note);
+      if (commitment !== event.commitment.toLowerCase()) continue;
+      return { note, commitment, nullifier: noteNullifier(commitment, note.secret) };
+    } catch {
+      continue;
+    }
   }
+  return null;
 }
 
 /**
@@ -62,7 +65,8 @@ export async function findIncomingNotes({
   vault,
 }: {
   wallet: string;
-  noteKeyPrivateKey: string;
+  /** The current key first, then any legacy keys. A note opens with whichever key it was encrypted to. */
+  noteKeyPrivateKey: string | string[];
   events: IncomingEvent[];
   vault: NoteStatusReader;
 }): Promise<IncomingNote[]> {

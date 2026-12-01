@@ -16,7 +16,10 @@ import { getRuntimeConfig } from "../runtimeConfig";
 import { createConfidentialDeal, mintTestQusdc, splitNote, withdrawNote } from "../transfers/chain";
 import { grantRecipientMandate, revokeRecipientMandate } from "../transfers/recipients";
 import { publishNoteKey, walletForKey } from "../transfers/registry";
-import { deriveNoteKey, type NoteKey } from "../transfers/noteKey";
+import { deriveKeyring, ringPrivateKeys, type NoteKey, type NoteKeyring } from "../transfers/noteKey";
+import { createKeystore, type Keystore } from "../vault/keystore";
+import { idbKV } from "../vault/kv";
+import { exportBackup as sealBackup, importBackup as openBackup } from "../vault/backup";
 import { vaultClaimReader, type ClaimReader, type ClaimScan } from "../transfers/claims";
 import type { Note } from "../transfers/notes";
 
@@ -69,6 +72,8 @@ interface SessionProviderProps {
   makeClaimReader?: (chain: ChainConfig) => ClaimReader;
   now?: () => number;
   initial?: SessionInitial;
+  /** Where the keyring and notes are kept, sealed. Undefined uses this browser's IndexedDB. Null keeps everything in memory. */
+  keystore?: Keystore | null;
 }
 
 export interface Session {
@@ -97,7 +102,16 @@ export interface Session {
   addNetwork(): Promise<void>;
   transferOps: TransferOps;
   noteKey: NoteKey | null;
+  /** Keys made by older versions. They read and recover what they made, and never publish. */
+  legacyNoteKeys: NoteKey[];
+  /** Every private key to scan and recover with, current first. */
+  noteKeyRing: string[];
   createNoteKey(): Promise<void>;
+  /** True when the keyring and notes are kept, sealed, in this browser. */
+  persisted: boolean;
+  forgetDevice(): Promise<void>;
+  exportBackup(password: string): Promise<string>;
+  importBackup(text: string, password: string): Promise<void>;
   notes: Note[];
   addNotes(n: Note[]): void;
   replaceNote(old: Note, next: Note): void;
@@ -136,7 +150,13 @@ export function SessionProvider({
   makeClaimReader = vaultClaimReader,
   now = Date.now,
   initial,
+  keystore,
 }: SessionProviderProps) {
+  const store = useMemo<Keystore | null>(() => {
+    if (keystore !== undefined) return keystore;
+    const kv = idbKV();
+    return kv ? createKeystore(kv) : null;
+  }, [keystore]);
   const [baseUrl, setBaseUrlState] = useState(initial?.baseUrl ?? defaultApiUrl());
   // Once the user (or the caller) fixes an API address, switching network must not replace it.
   const baseUrlPinned = useRef(initial?.baseUrl !== undefined);
@@ -152,8 +172,59 @@ export function SessionProvider({
   const [views, setViews] = useState<Record<string, ScopedDealView>>({});
   const [known, setKnown] = useState<string[]>([]);
   const [walletChainId, setWalletChainId] = useState<number | null>(null);
-  const [noteKey, setNoteKey] = useState<NoteKey | null>(initial?.noteKey ?? null);
-  const [notes, setNotes] = useState<Note[]>(initial?.notes ?? []);
+  const scope = `${address.toLowerCase()}|${chain.chainId}`;
+  // The ring and the notes are tagged with the wallet (and chain) they belong to. Another wallet or chain reads as empty.
+  const [ringState, setRingState] = useState<{ address: string; ring: NoteKeyring | null }>({
+    address: (initial?.address ?? "").toLowerCase(),
+    ring: initial?.noteKey ? { current: initial.noteKey, legacy: [] } : null,
+  });
+  const [notesState, setNotesState] = useState<{ scope: string; notes: Note[] }>({ scope, notes: initial?.notes ?? [] });
+  const ring = ringState.address === address.toLowerCase() ? ringState.ring : null;
+  const noteKey = ring?.current ?? null;
+  const notes = notesState.scope === scope ? notesState.notes : [];
+  /** Scopes whose stored notes have been read. Nothing is saved over a scope before its read finishes. */
+  const loadedScopes = useRef(new Set<string>());
+  const mutateNotes = useCallback(
+    (f: (cur: Note[]) => Note[]) => {
+      loadedScopes.current.add(scope);
+      setNotesState((cur) => ({ scope, notes: f(cur.scope === scope ? cur.notes : []) }));
+    },
+    [scope]
+  );
+
+  useEffect(() => {
+    if (!store || !address) return;
+    let live = true;
+    const wallet = address.toLowerCase();
+    void store.loadRing(address).then((stored) => {
+      if (live && stored) setRingState((cur) => (cur.address === wallet && cur.ring ? cur : { address: wallet, ring: stored }));
+    });
+    return () => {
+      live = false;
+    };
+  }, [store, address]);
+
+  useEffect(() => {
+    if (!store || !address) return;
+    let live = true;
+    void store.loadNotes(address, chain.chainId).then((stored) => {
+      if (!live) return;
+      loadedScopes.current.add(scope);
+      if (!stored) return;
+      setNotesState((cur) => {
+        const have = cur.scope === scope ? cur.notes : [];
+        return { scope, notes: [...have, ...stored.filter((n) => !have.some((h) => h.salt === n.salt))] };
+      });
+    });
+    return () => {
+      live = false;
+    };
+  }, [store, address, chain.chainId, scope]);
+
+  useEffect(() => {
+    if (!store || !address || notesState.scope !== scope || !loadedScopes.current.has(scope)) return;
+    void store.saveNotes(address, chain.chainId, notesState.notes);
+  }, [store, address, chain.chainId, scope, notesState]);
   const [claimScan, setClaimScan] = useState<ClaimScan | null>(null);
   const viewsRef = useRef(views);
   viewsRef.current = views;
@@ -215,8 +286,45 @@ export function SessionProvider({
 
   const createNoteKey = useCallback(async () => {
     if (!signer) throw new Error("Connect your wallet first.");
-    setNoteKey(await deriveNoteKey(signer));
-  }, [signer]);
+    const wallet = (await signer.getAddress()).toLowerCase();
+    const next = await deriveKeyring(signer);
+    setRingState({ address: wallet, ring: next });
+    await store?.saveRing(wallet, next);
+  }, [signer, store]);
+
+  const forgetDevice = useCallback(async () => {
+    loadedScopes.current.clear();
+    setRingState({ address: address.toLowerCase(), ring: null });
+    setNotesState({ scope, notes: [] });
+    await store?.wipe(address);
+  }, [store, address, scope]);
+
+  const exportBackup = useCallback(
+    async (password: string) => {
+      if (!ring || !address) throw new Error("Create your note key first.");
+      const byChain: Record<string, Note[]> = {};
+      for (const net of Object.values(NETWORKS)) {
+        const stored = (await store?.loadNotes(address, net.chainId)) ?? [];
+        byChain[String(net.chainId)] = net.chainId === chain.chainId ? [...notes, ...stored.filter((n) => !notes.some((h) => h.salt === n.salt))] : stored;
+      }
+      return sealBackup({ address, ring, notes: byChain }, password);
+    },
+    [ring, address, store, chain.chainId, notes]
+  );
+
+  const importBackup = useCallback(
+    async (text: string, password: string) => {
+      const data = await openBackup(text, password);
+      if (!address || data.address.toLowerCase() !== address.toLowerCase()) throw new Error("This backup was made for another wallet. Connect that wallet, then import it.");
+      setRingState({ address: address.toLowerCase(), ring: data.ring });
+      await store?.saveRing(address, data.ring);
+      for (const [id, list] of Object.entries(data.notes)) {
+        if (Number(id) !== chain.chainId) await store?.saveNotes(address, Number(id), list);
+      }
+      mutateNotes((cur) => [...cur, ...(data.notes[String(chain.chainId)] ?? []).filter((n) => !cur.some((c) => c.salt === n.salt))]);
+    },
+    [address, store, chain.chainId, mutateNotes]
+  );
 
   const connect = useCallback(async (walletId?: string) => {
     const s = await connectWallet(walletId);
@@ -271,16 +379,22 @@ export function SessionProvider({
       listWallets,
       transferOps,
       noteKey,
+      legacyNoteKeys: ring?.legacy ?? [],
+      noteKeyRing: ring ? ringPrivateKeys(ring) : [],
       createNoteKey,
+      persisted: store !== null,
+      forgetDevice,
+      exportBackup,
+      importBackup,
       notes,
-      addNotes: (n) => setNotes((cur) => [...cur, ...n.filter((x) => !cur.some((c) => c.salt === x.salt))]),
-      removeNote: (old) => setNotes((cur) => cur.filter((x) => x.salt !== old.salt)),
-      replaceNote: (old, next) => setNotes((cur) => cur.map((x) => (x.salt === old.salt ? next : x))),
+      addNotes: (n) => mutateNotes((cur) => [...cur, ...n.filter((x) => !cur.some((c) => c.salt === x.salt))]),
+      removeNote: (old) => mutateNotes((cur) => cur.filter((x) => x.salt !== old.salt)),
+      replaceNote: (old, next) => mutateNotes((cur) => cur.map((x) => (x.salt === old.salt ? next : x))),
       claimReader: () => makeClaimReader(chain),
       claimScan,
       setClaimScan,
     }),
-    [baseUrl, apiKey, network, chain, signer, address, connect, client, chainOps, now, loadDeal, known, remember, views, walletChainId, switchWalletNetwork, addNetwork, listWallets, transferOps, noteKey, createNoteKey, notes, claimScan, makeClaimReader]
+    [baseUrl, apiKey, network, chain, signer, address, connect, client, chainOps, now, loadDeal, known, remember, views, walletChainId, switchWalletNetwork, addNetwork, listWallets, transferOps, noteKey, ring, createNoteKey, store, forgetDevice, exportBackup, importBackup, mutateNotes, notes, claimScan, makeClaimReader]
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

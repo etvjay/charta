@@ -16,6 +16,7 @@ import type { IncomingNote } from "../../transfers/incoming";
 import type { Step } from "../../transfers/chain";
 import { ClaimList } from "./ClaimList";
 import { ProofCard } from "../ProofCard";
+import { DeviceVault } from "./DeviceVault";
 
 const STEP_TEXT: Record<Step, string> = {
   approve: "Approve QUSDC in your wallet",
@@ -241,7 +242,7 @@ export function TransfersPage() {
         reader,
         chain: s.chain,
         wallet: s.address,
-        noteKeyPrivateKey: s.noteKey.privateKey,
+        noteKeyPrivateKey: s.noteKeyRing,
         nowSeconds: Math.floor(s.now() / 1000),
         scan: s.claimScan,
       });
@@ -251,7 +252,7 @@ export function TransfersPage() {
       const split = splitOwnNotes(out.rows, out.scan.funded, s.address);
       setClaimRows(split.forYou);
       // Rebuilds the creator's first notes from the key. A note already in the list is not added twice.
-      const recovered = await recoverCreatorNotes({ creator: s.address, noteKeyPrivateKey: s.noteKey.privateKey, funded: out.scan.funded, vault: reader });
+      const recovered = await recoverCreatorNotes({ creator: s.address, noteKeyPrivateKey: s.noteKeyRing, funded: out.scan.funded, vault: reader });
       if (liveScanKey.current === key) s.addNotes([...recovered, ...split.own.map((n) => n.note)]);
     } catch (err) {
       if (liveScanKey.current === key) setClaimError(err instanceof Error ? err.message : "Could not read the chain for notes.");
@@ -285,9 +286,9 @@ export function TransfersPage() {
   const legacyDeals = useMemo(
     () =>
       s.address && s.noteKey && s.claimScan !== null && s.claimScan.chainId === s.chain.chainId
-        ? creatorDealsWithoutSecrets({ creator: s.address, noteKeyPrivateKey: s.noteKey.privateKey, funded: s.claimScan.funded })
+        ? creatorDealsWithoutSecrets({ creator: s.address, noteKeyPrivateKey: s.noteKeyRing, funded: s.claimScan.funded })
         : [],
-    [s.address, s.noteKey, s.claimScan, s.chain.chainId]
+    [s.address, s.noteKey, s.noteKeyRing, s.claimScan, s.chain.chainId]
   );
 
   /** This wallet's own notes, by commitment. The scan finds them too, so Notes for you leaves them out. */
@@ -368,7 +369,7 @@ export function TransfersPage() {
       setTxs([]);
       const reader = s.claimReader();
       const nowSeconds = Math.floor(s.now() / 1000);
-      const fresh = await refreshClaims({ reader, chain: s.chain, wallet: creator, noteKeyPrivateKey: noteKey.privateKey, nowSeconds, scan: s.claimScan });
+      const fresh = await refreshClaims({ reader, chain: s.chain, wallet: creator, noteKeyPrivateKey: s.noteKeyRing, nowSeconds, scan: s.claimScan });
       s.setClaimScan(fresh.scan);
       // A range that could not be read may hold a grant that counts toward the limit. Without the count, the send waits.
       if (fresh.scan.failedRanges.length > 0) {
@@ -468,8 +469,16 @@ export function TransfersPage() {
   const read = () =>
     run(async () => {
       if (!s.noteKey) throw new Error("Create your note key first.");
-      const p = await decryptNote(s.noteKey.privateKey, cipher.trim());
-      setReadOut(JSON.stringify(p, null, 2));
+      let last: unknown = new Error("Could not read this note.");
+      for (const k of s.noteKeyRing) {
+        try {
+          setReadOut(JSON.stringify(await decryptNote(k, cipher.trim()), null, 2));
+          return;
+        } catch (err) {
+          last = err;
+        }
+      }
+      throw last;
     });
 
   /** The chain, wallet and note key this page last published. A changed wallet or key shows no status. */
@@ -605,6 +614,7 @@ export function TransfersPage() {
       )}
 
       </div>)}
+      {show("key") && s.noteKey && <DeviceVault />}
 
       {show("inbox") && (<div className="app-panel">
       <div className="panel-head">
