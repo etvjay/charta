@@ -39,7 +39,7 @@ export interface ChainStateReader {
 }
 
 export interface ChainEvents {
-  dealFunded: { dealIdBytes32: string; txHash: string; blockNumber?: number }[];
+  dealFunded: { dealIdBytes32: string; txHash: string; blockNumber: number }[];
   transferApproved: {
     dealIdBytes32: string;
     legIndex: number;
@@ -48,18 +48,18 @@ export interface ChainEvents {
     txHash?: string;
     /** Index of the log inside its block. With txHash it identifies one approval event. */
     logIndex?: number;
-    blockNumber?: number;
+    blockNumber: number;
   }[];
-  noteSpent: { dealIdBytes32: string; legIndex: number; nullifier: string; txHash: string; blockNumber?: number }[];
+  noteSpent: { dealIdBytes32: string; legIndex: number; nullifier: string; txHash: string; blockNumber: number }[];
   encryptedNotes: {
     dealIdBytes32: string;
     legIndex: number;
     commitment: string;
     encryptedNote: string;
     txHash: string;
-    blockNumber?: number;
+    blockNumber: number;
   }[];
-  dealRefunded: { dealIdBytes32: string; txHash: string; blockNumber?: number }[];
+  dealRefunded: { dealIdBytes32: string; txHash: string; blockNumber: number }[];
 }
 
 export interface ChainEventBatch extends ChainEvents {
@@ -422,7 +422,12 @@ export class ChainSyncService {
       }
 
       let updated = 0;
-      const blockOf = (n: number | undefined) => (n === undefined ? batch.toBlock : n);
+      // A log's own block is what rollback and the ledger key on. Substituting batch.toBlock would file an event
+      // above its real height, so a rollback to a block between the two would wrongly keep it.
+      const blockOf = (n: number) => {
+        if (!Number.isSafeInteger(n) || n < 0) throw new Error("chain event is missing its block number");
+        return n;
+      };
       const findDeal = (dealIdBytes32: string) =>
         tx.get<DealRef>("SELECT deal_id, originator_address FROM deals WHERE LOWER(deal_id_bytes32) = LOWER(?)", [
           dealIdBytes32,

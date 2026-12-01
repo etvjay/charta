@@ -294,6 +294,46 @@ describe("Round 2: cancel versus chain funding (C1)", () => {
   });
 });
 
+describe("Ledger block numbers", () => {
+  it("files each event at its own block, not at the batch's last block", async () => {
+    const { db, sync, dealIdBytes32 } = await setup();
+    try {
+      await sync.applyEventBatch({
+        toBlock: 50,
+        dealFunded: [{ dealIdBytes32, txHash: "0x" + "51".repeat(32), blockNumber: 7 }],
+        transferApproved: [],
+        noteSpent: [],
+        encryptedNotes: [],
+        dealRefunded: [],
+      });
+      const rows = await db.query<{ block_number: number }>("SELECT block_number FROM chain_event_ledger WHERE kind = 'dealFunded'");
+      expect(rows.map((r) => Number(r.block_number))).toEqual([7]);
+    } finally {
+      await db.close();
+    }
+  });
+
+  it("refuses an event that has no block number instead of using the batch's last block", async () => {
+    const { db, sync, dealIdBytes32 } = await setup();
+    try {
+      await expect(
+        sync.applyEventBatch({
+          toBlock: 50,
+          dealFunded: [{ dealIdBytes32, txHash: "0x" + "52".repeat(32) } as never],
+          transferApproved: [],
+          noteSpent: [],
+          encryptedNotes: [],
+          dealRefunded: [],
+        })
+      ).rejects.toThrow(/block number/);
+      const rows = await db.query("SELECT 1 FROM chain_event_ledger");
+      expect(rows).toHaveLength(0);
+    } finally {
+      await db.close();
+    }
+  });
+});
+
 describe("Round 2: compliance approval count (C2)", () => {
   it("the report and the scoped view show the vault count after a revocation, not the approval history length", async () => {
     const { db, sync, dealIdBytes32, supplier, originator } = await setup();

@@ -252,7 +252,7 @@ export function TransfersPage() {
       const split = splitOwnNotes(out.rows, out.scan.funded, s.address);
       setClaimRows(split.forYou);
       // Rebuilds the creator's first notes from the key. A note already in the list is not added twice.
-      const recovered = await recoverCreatorNotes({ creator: s.address, noteKeyPrivateKey: s.noteKeyRing, funded: out.scan.funded, vault: reader });
+      const recovered = await recoverCreatorNotes({ creator: s.address, noteKeyPrivateKey: s.noteKeyRing, funded: out.scan.funded, vault: reader, alreadyActive: split.own.map((n) => n.commitment) });
       if (liveScanKey.current === key) s.addNotes([...recovered, ...split.own.map((n) => n.note)]);
     } catch (err) {
       if (liveScanKey.current === key) setClaimError(err instanceof Error ? err.message : "Could not read the chain for notes.");

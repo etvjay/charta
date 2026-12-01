@@ -385,7 +385,7 @@ describe("Enterprise Business API Upgrade", () => {
     const syncSvc = (app as unknown as { chainSyncService: ChainSyncService }).chainSyncService;
     const { updatedDeals } = await syncSvc.applyEventBatch({
       toBlock: 105,
-      dealFunded: [{ dealIdBytes32, txHash: "0x" + "11".repeat(32) }],
+      dealFunded: [{ dealIdBytes32, txHash: "0x" + "11".repeat(32), blockNumber: 101 }],
       transferApproved: [],
       noteSpent: [
         {
@@ -393,6 +393,7 @@ describe("Enterprise Business API Upgrade", () => {
           legIndex: 0,
           nullifier: "0x" + "44".repeat(32),
           txHash: "0x" + "55".repeat(32),
+          blockNumber: 102,
         },
       ],
       encryptedNotes: [],

@@ -320,8 +320,8 @@ describe("D-15: one failing dispatch does not stop later notifications", () => {
     const result = await sync.applyEventBatch({
       toBlock: 10,
       dealFunded: [
-        { dealIdBytes32: ids[0], txHash: "0x" + "11".repeat(32) },
-        { dealIdBytes32: ids[1], txHash: "0x" + "12".repeat(32) },
+        { dealIdBytes32: ids[0], txHash: "0x" + "11".repeat(32), blockNumber: 5 },
+        { dealIdBytes32: ids[1], txHash: "0x" + "12".repeat(32), blockNumber: 6 },
       ],
       transferApproved: [],
       noteSpent: [],

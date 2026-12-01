@@ -66,3 +66,14 @@ With `ALLOW_WALLET_ONLY_AUTH=true`, a request with no `x-api-key` header is acce
 ## Confidential transfers page
 
 The page proves in the browser and sends `transferConfidentialNoteWithZKProof` from the deal creator's wallet, who must hold a mandate on the leg (the page grants one to the creator). Limits: (1) the deal total is public at funding; (2) only the creator can move notes; (3) the sender chooses the recipient note's spend secret and delivers it inside the encrypted note, so the sender can also spend it until a re-split; (4) notes exist only in page memory and in the on-chain encrypted events, so a lost note key means unreadable notes; (5) the note key comes from a wallet signature and assumes the wallet signs deterministically; (6) withdrawing a note to tokens uses an in-browser claim proof and makes the amount and note address public; the creator needs a mandate for at least that amount. Verified on a local chain with a real proof checked by the deployed PLONK verifier; not run on testnet or mainnet.
+
+## `elliptic` npm audit advisory in `api` (checked 2026-12-01)
+
+`npm audit` in `api/` reports `elliptic` (GHSA-848j-6mx2-7j84, a risky ECDSA implementation). It is not fixed upstream and no safe override exists, and no runtime path uses it for signing or verifying.
+
+Evidence:
+- The only route to it is `circomlibjs@0.1.7` -> `ethers@5.8.0` -> `@ethersproject/signing-key@5.8.0` -> `elliptic@6.6.1` (`npm ls elliptic`). The API's own `ethers` is v6 (6.17.0), which signs and verifies with `@noble/curves`, not `elliptic`.
+- `grep -rn "circomlibjs\|elliptic" api/src api/test api/scripts api/bin sdk/src mcp/src ui/src` finds no import in `api/src`. The API's `verifyMessage` calls (`auth/dualFactorAuth.ts`, `middleware/x402.ts`) come from ethers v6. `circomlibjs` is used only for Poseidon hashing in the root `scripts/*e2e*.mjs` demos and in `ui/src/transfers/notes.test.ts` (a Poseidon test vector). Poseidon does no ECDSA.
+- `6.6.1` is the latest `elliptic` release. `npm audit fix --force` proposes `circomlibjs@0.0.8`, a breaking downgrade, so it was not applied, and an `overrides` pin has no fixed version to point at.
+
+Residual risk: none on a secret-bearing path today. If a future change makes the API import `circomlibjs` (or ethers v5) and sign with it, this needs another look. Moving `circomlibjs` to `devDependencies` would drop it from the production install, but the demo scripts resolve it from there, so that was left alone.

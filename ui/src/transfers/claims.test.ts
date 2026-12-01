@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { claimStatus, refreshClaims, splitOwnNotes, type ClaimRow, type ClaimScan } from "./claims";
 import { noteCommitment, noteNullifier } from "./notes";
-import { DEAL_ID, NOTE_PK, NOW, OTHER_WALLET, VAULT, WALLET, fakeClaimReader, noteLog, payloadFor } from "../test/claimFixtures";
+import { DEAL_ID, NOTE_PK, NOW, OTHER_WALLET, VAULT, WALLET, fakeClaimReader, fundedLog, grantLog, noteLog, payloadFor } from "../test/claimFixtures";
 
 const note = payloadFor();
 const live = {
@@ -76,12 +76,12 @@ describe("refreshClaims", () => {
   const refresh = (reader: Parameters<typeof refreshClaims>[0]["reader"], scan: ClaimScan | null = null) =>
     refreshClaims({ reader, chain, wallet: WALLET, noteKeyPrivateKey: NOTE_PK, nowSeconds: NOW, scan });
 
-  it("lists a live note sent to this wallet and moves the scan to the head", async () => {
+  it("lists a live note sent to this wallet and moves the scan to one block short of the head", async () => {
     const commitment = noteCommitment(note);
     const fake = fakeClaimReader({ head: 6000, logs: [await noteLog(note, 5000)], failFrom: new Set(), active: new Set([commitment]), spent: new Set(), revoked: false });
     const out = await refresh(fake.reader);
     expect(out.rows.map((row) => row.status)).toEqual([{ claimable: true }]);
-    expect(out.scan.scannedTo).toBe(6000);
+    expect(out.scan.scannedTo).toBe(5999);
     expect(out.scan.failedRanges).toEqual([]);
   });
 
@@ -113,7 +113,44 @@ describe("refreshClaims", () => {
     fake.getLogs.mockClear();
     fake.state.head = 7000;
     await refresh(fake.reader, first.scan);
-    expect(fake.getLogs.mock.calls.map(([f]) => [f.fromBlock, f.toBlock])).toEqual([[6001, 7000]]);
+    expect(fake.getLogs.mock.calls.map(([f]) => [f.fromBlock, f.toBlock])).toEqual([[6000, 7000]]);
+  });
+
+  it("finds a note in the tip block that a lagging endpoint did not return on the first read", async () => {
+    // The head answers 6000, but the endpoint that serves the logs is a block behind and has nothing for block 6000 yet.
+    const commitment = noteCommitment(note);
+    const tipLog = await noteLog(note, 6000);
+    const fake = fakeClaimReader({ head: 6000, logs: [], failFrom: new Set(), active: new Set([commitment]), spent: new Set(), revoked: false });
+    const first = await refresh(fake.reader);
+    expect(first.rows).toEqual([]);
+
+    fake.state.logs = [tipLog];
+    const second = await refresh(fake.reader, first.scan);
+    expect(second.rows.map((row) => row.note.commitment)).toEqual([commitment]);
+  });
+
+  it("keeps one copy of a deal and a grant that the tip overlap reads twice", async () => {
+    const fake = fakeClaimReader({
+      head: 6000,
+      logs: [fundedLog(WALLET, 5999), grantLog(WALLET, 6000)],
+      failFrom: new Set(),
+      active: new Set(),
+      spent: new Set(),
+      revoked: false,
+    });
+    const first = await refresh(fake.reader);
+    const second = await refresh(fake.reader, first.scan);
+    const third = await refresh(fake.reader, second.scan);
+    expect(third.scan.funded).toHaveLength(1);
+    expect(third.scan.grants).toHaveLength(1);
+  });
+
+  it("does not move the scan back when a lagging endpoint reports a lower head", async () => {
+    const fake = fakeClaimReader({ head: 6000, logs: [], failFrom: new Set(), active: new Set(), spent: new Set(), revoked: false });
+    const first = await refresh(fake.reader);
+    fake.state.head = 5999;
+    const second = await refresh(fake.reader, first.scan);
+    expect(second.scan.scannedTo).toBe(5999);
   });
 
   it("drops a note once its nullifier is spent", async () => {

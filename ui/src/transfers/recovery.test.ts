@@ -58,6 +58,20 @@ describe("recoverCreatorNotes", () => {
     expect(vault.isCommitmentActive).toHaveBeenCalledWith(DEAL, commitment);
   });
 
+  it("makes no vault read for a note the scan already checked as active", async () => {
+    const { note, commitment } = firstNote(KEY, DEAL, "42000000");
+    const vault = { isCommitmentActive: vi.fn(async () => true) };
+    const out = await recoverCreatorNotes({
+      creator: CREATOR,
+      noteKeyPrivateKey: KEY,
+      funded: [funded(DEAL, commitment, "42000000")],
+      vault,
+      alreadyActive: [commitment.toUpperCase().replace("0X", "0x")],
+    });
+    expect(out).toEqual([note]);
+    expect(vault.isCommitmentActive).not.toHaveBeenCalled();
+  });
+
   it("skips a deal made before the change without asking the vault", async () => {
     const vault = { isCommitmentActive: vi.fn(async () => true) };
     const out = await recoverCreatorNotes({ creator: CREATOR, noteKeyPrivateKey: KEY, funded: [funded(DEAL, "0x" + "ee".repeat(32), "42000000")], vault });

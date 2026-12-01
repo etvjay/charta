@@ -72,19 +72,23 @@ export async function recoverCreatorNotes({
   noteKeyPrivateKey,
   funded,
   vault,
+  alreadyActive = [],
 }: {
   creator: string;
   /** The current key first, then any legacy keys. A deal is rebuilt with the key that made it. */
   noteKeyPrivateKey: string | string[];
   funded: FundedDeal[];
   vault: { isCommitmentActive(dealId: string, commitment: string): Promise<boolean> };
+  /** Commitments the scan just checked as active. A rebuilt note with one of these needs no second vault read. */
+  alreadyActive?: Iterable<string>;
 }): Promise<Note[]> {
   const notes: Note[] = [];
+  const verified = new Set([...alreadyActive].map((c) => c.toLowerCase()));
   const keys = Array.isArray(noteKeyPrivateKey) ? noteKeyPrivateKey : [noteKeyPrivateKey];
   for (const deal of creatorDeals(creator, funded)) {
     const match = keys.map((k) => derivedFirstNote(creator, k, deal)).find((d) => d.commitment.toLowerCase() === deal.dealRoot.toLowerCase());
     if (!match) continue;
-    if (await vault.isCommitmentActive(deal.dealId, match.commitment)) notes.push(match.note);
+    if (verified.has(match.commitment.toLowerCase()) || (await vault.isCommitmentActive(deal.dealId, match.commitment))) notes.push(match.note);
   }
   return notes;
 }

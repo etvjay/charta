@@ -49,7 +49,7 @@ export interface ClaimScan {
   chainId: number;
   /** The wallet and note key this scan decrypts for. A note is found only with its key, so another owner starts over. */
   owner: string;
-  /** The last block the scan covered. Null before the first scan. */
+  /** The last block the scan treats as fully read. It trails the head by one block. Null before the first scan. */
   scannedTo: number | null;
   /** Ranges that could not be read. The next refresh reads them again. */
   failedRanges: BlockRange[];
@@ -199,10 +199,12 @@ export async function refreshClaims({
     scan: {
       chainId: chain.chainId,
       owner,
-      scannedTo: prev.scannedTo === null ? head : Math.max(prev.scannedTo, head),
+      // The head and the logs can come from different endpoints, and an endpoint one block behind returns no logs
+      // for the newest block. The scan stops one block short so the next refresh reads the tip again.
+      scannedTo: Math.max(prev.scannedTo ?? -1, head - 1),
       failedRanges,
-      funded: [...prev.funded, ...decoded.funded],
-      grants: [...prev.grants, ...decoded.grants],
+      funded: uniqueEvents([...prev.funded, ...decoded.funded]),
+      grants: uniqueEvents([...prev.grants, ...decoded.grants]),
       notes,
     },
     rows,
@@ -256,6 +258,17 @@ async function readWithIndex({
       n.blockNumber <= coverage.through
   );
   return { logs, notes };
+}
+
+/** Drops repeats of an event, which the one-block overlap at the tip can read twice. */
+function uniqueEvents<T extends { txHash: string }>(events: T[]): T[] {
+  const seen = new Set<string>();
+  return events.filter((event) => {
+    const key = JSON.stringify(event);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 /** Keeps the first event for each commitment, so a note that the index and the chain both hold counts once. */
