@@ -102,6 +102,41 @@ const createDealSchema = {
             approverAddresses: { type: "array", maxItems: 16, items: EVM_ADDRESS_SCHEMA },
             terms: { type: "object", additionalProperties: { type: "string" } },
             encryptedTermsBlob: { type: "string" },
+            sealedTerms: {
+              type: "object",
+              required: ["v", "groups"],
+              additionalProperties: false,
+              properties: {
+                v: { type: "integer", enum: [1] },
+                groups: {
+                  type: "array",
+                  maxItems: 32,
+                  items: {
+                    type: "object",
+                    required: ["id", "ct", "iv", "wraps"],
+                    additionalProperties: false,
+                    properties: {
+                      id: { type: "string", pattern: "^[A-Za-z0-9_-]{1,32}$" },
+                      ct: { type: "string", pattern: "^0x([a-fA-F0-9]{2})*$", maxLength: 65538 },
+                      iv: { type: "string", pattern: "^0x[a-fA-F0-9]{24}$" },
+                      wraps: {
+                        type: "array",
+                        maxItems: 64,
+                        items: {
+                          type: "object",
+                          required: ["to", "wrap"],
+                          additionalProperties: false,
+                          properties: {
+                            to: EVM_ADDRESS_SCHEMA,
+                            wrap: { type: "string", pattern: "^0x([a-fA-F0-9]{2})*$", maxLength: 514 },
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
             redactedFieldsForActor: { type: "array", items: { type: "string" } },
             redactedFieldsForObserver: { type: "array", items: { type: "string" } },
           },

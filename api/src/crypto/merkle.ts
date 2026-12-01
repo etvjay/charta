@@ -8,6 +8,33 @@ function hashPair(a: string, b: string): string {
     : keccak256(abiCoder.encode(["bytes32", "bytes32"], [b, a]));
 }
 
+/**
+ * Leaf of one deal leg. Legacy legs commit to (dealId, legIndex, commitment, amount). Sealed legs
+ * also commit to the hash of their ciphertext, so the root pins the sealed terms.
+ */
+export function computeLegLeaf(
+  dealIdBytes32: string,
+  legIndex: number,
+  commitment: string,
+  amount: bigint,
+  sealedTermsHash?: string
+): string {
+  if (sealedTermsHash === undefined) {
+    return keccak256(
+      abiCoder.encode(
+        ["bytes32", "uint8", "bytes32", "uint256"],
+        [dealIdBytes32, legIndex, commitment, amount]
+      )
+    );
+  }
+  return keccak256(
+    abiCoder.encode(
+      ["bytes32", "uint8", "bytes32", "uint256", "bytes32"],
+      [dealIdBytes32, legIndex, commitment, amount, sealedTermsHash]
+    )
+  );
+}
+
 export function buildDealMerkleTree(leaves: string[]): {
   root: string;
   proofs: string[][];

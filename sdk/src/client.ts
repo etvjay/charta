@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { Signer } from "ethers";
+import type { SealedTerms } from "./seal.js";
 
 export type OrgRole = "ORG_ADMIN" | "OPERATOR" | "AUDITOR" | "ERP_SERVICE";
 export type DealStatus = "DRAFT" | "FUNDED" | "PARTIALLY_SETTLED" | "SETTLED" | "CANCELLED";
@@ -33,6 +34,8 @@ export interface DealLegInput {
   approverAddresses: string[];
   terms: Record<string, string>;
   encryptedTermsBlob?: string;
+  /** Client-sealed terms from sealLegTerms. When set, send terms: {} and a non-secret title such as "sealed". */
+  sealedTerms?: SealedTerms;
   redactedFieldsForActor: string[];
   redactedFieldsForObserver: string[];
 }

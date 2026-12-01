@@ -33,6 +33,16 @@ export {
 } from "./crypto.js";
 
 export {
+  sealLegTerms,
+  openSealedTerms,
+  type SealedTerms,
+  type SealedGroup,
+  type SealedWrap,
+  type SealLegTermsInput,
+  type OpenSealedTermsContext,
+} from "./seal.js";
+
+export {
   createDealWithX402,
   type X402Challenge,
   type X402PayCallback,

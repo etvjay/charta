@@ -1,19 +1,19 @@
 import type { DbClient } from "../db/client.js";
-import { AbiCoder, keccak256, toUtf8Bytes } from "ethers";
+import { keccak256, toUtf8Bytes } from "ethers";
 import type {
   ApiKeyIdentity,
   CreateDealInput,
   DealRecord,
   ScopedDealView,
+  SealedGroup,
+  SealedTerms,
   ScopedLegView,
   StoredDealLeg,
 } from "../domain/types.js";
 import { deriveStealthEnvelope } from "../crypto/stealth.js";
-import { buildDealMerkleTree } from "../crypto/merkle.js";
+import { buildDealMerkleTree, computeLegLeaf } from "../crypto/merkle.js";
 import { readTransferApprovals } from "../domain/transferApprovals.js";
 import { computeDealId, isDealSalt, randomDealSalt } from "../crypto/dealId.js";
-
-const abiCoder = AbiCoder.defaultAbiCoder();
 
 /** Per-leg caps. The vault accepts more, but the API keeps leg state and responses bounded. */
 export const MAX_APPROVERS_PER_LEG = 16;
@@ -22,7 +22,7 @@ export const MAX_OBSERVERS_PER_LEG = 64;
 export const AMOUNT_BASE_UNITS_PATTERN = /^(0|[1-9][0-9]{0,14})$/;
 const EVM_ADDRESS_PATTERN = /^0x[a-fA-F0-9]{40}$/;
 
-function canonicalizeJson(value: unknown): string {
+export function canonicalizeJson(value: unknown): string {
   if (Array.isArray(value)) {
     return `[${value.map(canonicalizeJson).join(",")}]`;
   }
@@ -49,6 +49,68 @@ export class HttpError extends Error {
  * Checks a deal before any write or compliance screening. Throws HttpError(400) with a fixed message.
  * Runs for every creation path (JSON, pain.001, x402), so the rules cannot be bypassed by a route.
  */
+export const MAX_SEALED_GROUPS = 32;
+export const MAX_SEALED_WRAPS_PER_GROUP = 64;
+export const MAX_SEALED_CT_HEX = 2 + 2 * 32_768;
+const HEX_PATTERN = /^0x(?:[a-fA-F0-9]{2})*$/;
+
+function validateSealedLeg(leg: CreateDealInput["legs"][number]): void {
+  const fail = (msg: string): never => {
+    throw new HttpError(400, `Leg ${leg.legIndex} sealedTerms ${msg}`);
+  };
+  const s = leg.sealedTerms as unknown as Record<string, unknown>;
+  if (s === null || typeof s !== "object" || s.v !== 1 || !Array.isArray(s.groups)) {
+    return fail("must be { v: 1, groups: [...] }");
+  }
+  if (Object.keys(leg.terms ?? {}).length > 0) {
+    throw new HttpError(400, `Leg ${leg.legIndex} terms must be empty when sealedTerms is set`);
+  }
+  if (typeof leg.title !== "string" || leg.title.length > 200) {
+    throw new HttpError(400, `Leg ${leg.legIndex} title must be at most 200 characters when sealedTerms is set`);
+  }
+  if (s.groups.length > MAX_SEALED_GROUPS) fail(`allow at most ${MAX_SEALED_GROUPS} groups`);
+  const ids = new Set<string>();
+  for (const g of s.groups as Array<Record<string, unknown>>) {
+    if (g === null || typeof g !== "object") return fail("groups must be objects");
+    if (typeof g.id !== "string" || !/^[A-Za-z0-9_-]{1,32}$/.test(g.id) || ids.has(g.id)) {
+      return fail("group ids must be unique, 1-32 characters of [A-Za-z0-9_-]");
+    }
+    ids.add(g.id);
+    if (typeof g.ct !== "string" || !HEX_PATTERN.test(g.ct) || g.ct.length > MAX_SEALED_CT_HEX) {
+      return fail("group ct must be hex within the size limit");
+    }
+    if (typeof g.iv !== "string" || !/^0x[a-fA-F0-9]{24}$/.test(g.iv)) {
+      return fail("group iv must be 12 bytes of hex");
+    }
+    if (!Array.isArray(g.wraps) || g.wraps.length > MAX_SEALED_WRAPS_PER_GROUP) {
+      return fail(`group wraps must be an array of at most ${MAX_SEALED_WRAPS_PER_GROUP}`);
+    }
+    for (const w of g.wraps as Array<Record<string, unknown>>) {
+      if (
+        w === null ||
+        typeof w !== "object" ||
+        typeof w.to !== "string" ||
+        !EVM_ADDRESS_PATTERN.test(w.to) ||
+        typeof w.wrap !== "string" ||
+        !HEX_PATTERN.test(w.wrap) ||
+        w.wrap.length > 2 + 2 * 256
+      ) {
+        return fail("wraps must be { to: address, wrap: hex }");
+      }
+    }
+  }
+}
+
+/** Only the groups the viewer can open, each reduced to the viewer's own wrap. */
+function sealedTermsForViewer(sealed: SealedTerms, viewerLower: string): SealedTerms {
+  const groups: SealedGroup[] = [];
+  for (const g of sealed.groups) {
+    const mine = g.wraps.find((w) => w.to.toLowerCase() === viewerLower);
+    if (mine) groups.push({ id: g.id, ct: g.ct, iv: g.iv, wraps: [mine] });
+  }
+  return { v: 1, groups };
+}
+
 export function validateDealInput(input: CreateDealInput): void {
   if (/^org:/i.test(input.dealId)) {
     throw new HttpError(400, "dealId prefix org: is reserved for organization records");
@@ -75,6 +137,7 @@ export function validateDealInput(input: CreateDealInput): void {
     if (observers.length > MAX_OBSERVERS_PER_LEG) {
       throw new HttpError(400, `Leg ${leg.legIndex} allows at most ${MAX_OBSERVERS_PER_LEG} observers`);
     }
+    if (leg.sealedTerms !== undefined) validateSealedLeg(leg);
     if (!Number.isInteger(leg.approvalThreshold) || leg.approvalThreshold < 1 || leg.approvalThreshold > approvers.length) {
       throw new HttpError(400, `Leg ${leg.legIndex} approvalThreshold must be between 1 and the number of approvers`);
     }
@@ -253,11 +316,12 @@ export class DealService {
           leg.actorSpendingPubKey,
           amountBaseUnits
         );
-        const merkleLeaf = keccak256(
-          abiCoder.encode(
-            ["bytes32", "uint8", "bytes32", "uint256"],
-            [dealIdBytes32, leg.legIndex, stealthEnvelope.commitment, amt]
-          )
+        const merkleLeaf = computeLegLeaf(
+          dealIdBytes32,
+          leg.legIndex,
+          stealthEnvelope.commitment,
+          amt,
+          leg.sealedTerms ? keccak256(toUtf8Bytes(canonicalizeJson(leg.sealedTerms))) : undefined
         );
 
         return { ...leg, amountBaseUnits, dealId: input.dealId, stealthEnvelope, merkleLeaf };
@@ -409,7 +473,7 @@ export class DealService {
       );
 
       const projectedTerms: Record<string, string> = {};
-      for (const [k, v] of Object.entries(leg.terms)) {
+      for (const [k, v] of Object.entries(leg.terms ?? {})) {
         if (!redactedSet.has(k)) {
           projectedTerms[k] = v;
         }
@@ -426,6 +490,7 @@ export class DealService {
         transferApprovals: readTransferApprovals(leg),
         terms: projectedTerms,
         encryptedTermsBlob: leg.encryptedTermsBlob,
+        ...(leg.sealedTerms ? { sealedTerms: sealedTermsForViewer(leg.sealedTerms, viewerLower) } : {}),
         stealthEnvelope: isActor ? leg.stealthEnvelope : undefined,
         merkleLeaf: leg.merkleLeaf,
         merkleProof: leg.merkleProof,

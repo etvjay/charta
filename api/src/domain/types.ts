@@ -13,6 +13,24 @@ export interface StealthEnvelope {
   nullifier: string;
 }
 
+export interface SealedWrap {
+  to: string;
+  wrap: string;
+}
+
+export interface SealedGroup {
+  id: string;
+  ct: string;
+  iv: string;
+  wraps: SealedWrap[];
+}
+
+/** Client-side encrypted terms. The API stores and forwards them without being able to read them. */
+export interface SealedTerms {
+  v: 1;
+  groups: SealedGroup[];
+}
+
 export interface DealLegInput {
   legIndex: number;
   title: string;
@@ -25,6 +43,8 @@ export interface DealLegInput {
   approverAddresses: string[];
   terms: Record<string, string>;
   encryptedTermsBlob?: string;
+  /** When present, terms is {} and title is a non-secret placeholder. */
+  sealedTerms?: SealedTerms;
   redactedFieldsForActor: string[];
   redactedFieldsForObserver: string[];
 }
@@ -84,6 +104,8 @@ export interface ScopedLegView {
   transferApprovals: TransferApproval[];
   terms: Record<string, string>;
   encryptedTermsBlob?: string;
+  /** Present for sealed legs, reduced to the groups and wraps addressed to the viewer. */
+  sealedTerms?: SealedTerms;
   stealthEnvelope?: StealthEnvelope;
   merkleLeaf: string;
   merkleProof: string[];
