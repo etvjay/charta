@@ -198,6 +198,15 @@ async function openTransfers(page) {
   await page.waitForFunction(() => document.body.innerText.includes("Fund the deal") || [...document.querySelectorAll("button")].some((b) => b.textContent.trim() === "Fund the deal"), { timeout: 60000, polling: 500 });
 }
 
+/** After a reload the device vault may restore the note key, so the Create note key button can be absent. */
+async function ensureKey(page) {
+  await page.waitForFunction(
+    () => document.body.innerText.includes("Share this note key") || [...document.querySelectorAll("button")].some((b) => b.textContent.trim() === "Create note key" && !b.disabled),
+    { timeout: 120000, polling: 500 }
+  );
+  if (!(await page.evaluate(() => document.body.innerText.includes("Share this note key")))) await clickButton(page, "Create note key");
+}
+
 /** Clicks an enabled button by its exact text, inside the given selector when one is passed. */
 async function clickButton(page, text, within = "body") {
   await page.waitForFunction(
@@ -391,7 +400,7 @@ try {
   const funded = await noteShows(C, dealId, show(DEAL_U), 300000);
   must("creator funds the deal and sees the first note", funded.ok, funded.alert);
   await openTransfers(C);
-  await clickButton(C, "Create note key");
+  await ensureKey(C);
   const recovered = await noteShows(C, dealId, show(DEAL_U), 300000);
   must("creator recovers the first note after a reload, before any split", recovered.ok, recovered.alert);
 
@@ -420,7 +429,7 @@ try {
 
   // 4. The recipient reloads, connects, and claims this deal's note. The claim must spend the note the split created.
   await openTransfers(RP);
-  await clickButton(RP, "Create note key");
+  await ensureKey(RP);
   await RP.waitForFunction(
     (s) => [...document.querySelectorAll(s)].some((li) => [...li.querySelectorAll("button")].some((b) => b.textContent.trim() === "Claim")),
     { timeout: 300000, polling: 1000 },
@@ -441,7 +450,7 @@ try {
 
   // 5. The creator reloads and the change note comes back from the chain.
   await openTransfers(C);
-  await clickButton(C, "Create note key");
+  await ensureKey(C);
   const change = await noteShows(C, dealId, show(CHANGE_U), 300000);
   must("creator recovers the change note after a reload", change.ok, change.alert);
 
