@@ -13,6 +13,7 @@ export function AppLayout() {
   const [copied, setCopied] = useState(false);
   const [choices, setChoices] = useState<WalletOption[]>([]);
   const onSettings = pathname === "/app/settings";
+  const onTransfers = pathname.startsWith("/app/transfers");
   const wrongChain = session.signer && session.walletChainId !== null && session.walletChainId !== session.chain.chainId;
 
   async function onConnect() {
@@ -76,14 +77,6 @@ export function AppLayout() {
           <Logo />
           <span>Charta</span>
         </Link>
-        <nav aria-label="App" className="app-nav">
-          <NavLink to="/app" end>
-            Deals
-          </NavLink>
-          <NavLink to="/app/deals/new">New deal</NavLink>
-          <NavLink to="/app/transfers">Transfers</NavLink>
-          <NavLink to="/app/business">Business</NavLink>
-        </nav>
         <div className="app-top-right">
           <div role="group" aria-label="Choose network" className="app-seg">
             {(["testnet", "mainnet"] as NetworkKey[]).map((key) => (
@@ -121,6 +114,18 @@ export function AppLayout() {
         </div>
       </header>
 
+      <div className="app-body">
+      <nav aria-label="App" className="app-side-nav">
+        <NavLink to="/app" end>
+          Deals
+        </NavLink>
+        <NavLink to="/app/deals/new">New deal</NavLink>
+        <NavLink to="/app/transfers" className={onTransfers ? "active" : undefined}>
+          Transfers
+        </NavLink>
+        <NavLink to="/app/business">Business</NavLink>
+        <NavLink to="/app/settings">Settings</NavLink>
+      </nav>
       <main className="app-main">
         {session.network === "mainnet" && <p className="app-side-note app-mainnet">Mainnet moves real QUSDC.</p>}
         {choices.length > 0 && !session.signer && (
@@ -162,10 +167,8 @@ export function AppLayout() {
           </section>
         )}
         {!gate && <Outlet />}
-        <p className="app-side-note">
-          <Link to="/app/settings">Advanced settings</Link>
-        </p>
       </main>
+      </div>
     </div>
   );
 }

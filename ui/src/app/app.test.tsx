@@ -166,7 +166,7 @@ describe("top bar", () => {
     const nav = screen.getByRole("navigation", { name: "App" });
     expect(within(nav).getByRole("link", { name: "Deals" })).toHaveAttribute("href", "/app");
     expect(within(nav).getByRole("link", { name: "New deal" })).toHaveAttribute("href", "/app/deals/new");
-    expect(screen.getByRole("link", { name: "Advanced settings" })).toHaveAttribute("href", "/app/settings");
+    expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute("href", "/app/settings");
     expect(screen.queryByRole("navigation", { name: "Primary" })).not.toBeInTheDocument();
   });
 
@@ -261,6 +261,23 @@ describe("new deal page", () => {
     expect(chainOps.fundDeal).toHaveBeenCalledTimes(2);
     expect(client.createDeal).toHaveBeenCalledTimes(1);
     expect(await screen.findByText(/0xfundtx/)).toBeInTheDocument();
+  });
+});
+
+describe("new deal steps", () => {
+  it("sends a direct visit to a later step back to the first", async () => {
+    mount("/app/deals/new/review");
+    expect(await screen.findByLabelText("Deal ID")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Review")).toBeNull();
+  });
+
+  it("walks the steps and goes back with the Back button", async () => {
+    const user = userEvent.setup();
+    mount("/app/deals/new");
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    expect(screen.getByLabelText("Title")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    expect(screen.getByLabelText("Deal ID")).toBeInTheDocument();
   });
 });
 

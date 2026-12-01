@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 import type { CreateDealInput, CreateDealResponse } from "../../api/client";
 import { buildDeal, emptyForm, emptyLeg, toBaseUnits, type DealForm, type LegForm } from "../dealForm";
 import { Copyable } from "../Copyable";
@@ -8,6 +8,7 @@ import { sealDeal } from "../sealedTerms";
 import { formatQusdc, shortHex } from "../format";
 
 const STEPS = ["Deal", "Legs", "Review"];
+const SLUGS = ["deal", "legs", "review"];
 
 function dealTemplate(nowMs: number): string {
   return JSON.stringify(
@@ -45,7 +46,14 @@ export function NewDealPage() {
   const [error, setError] = useState("");
   const [fundTx, setFundTx] = useState("");
   const [seal, setSeal] = useState(false);
-  const [step, setStep] = useState(0);
+  const params = useParams();
+  const navigate = useNavigate();
+  const step = SLUGS.indexOf(params.step ?? "deal");
+  const [reached, setReached] = useState(0);
+  const setStep = (i: number) => {
+    setReached((r) => Math.max(r, i));
+    navigate(`/app/deals/new/${SLUGS[i]}`);
+  };
 
   const setLeg = (i: number, patch: Partial<LegForm>) =>
     setForm((f) => ({ ...f, legs: f.legs.map((l, j) => (j === i ? { ...l, ...patch } : l)) }));
@@ -133,6 +141,9 @@ export function NewDealPage() {
     s.remember(deal.dealId);
     await fund(deal);
   }
+
+  // A refresh or a pasted link to a later step has no form data behind it, so start again at the first step.
+  if (step < 0 || step > reached) return <Navigate to="/app/deals/new/deal" replace />;
 
   return (
     <section>

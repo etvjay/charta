@@ -13,7 +13,8 @@ export const appChildren: RouteObject[] = [
   { path: "transfers", element: <Navigate to="/app/transfers/key" replace /> },
   { path: "transfers/:tab", element: <TransfersPage /> },
   { path: "business", element: <BusinessPage /> },
-  { path: "deals/new", element: <NewDealPage /> },
+  { path: "deals/new", element: <Navigate to="/app/deals/new/deal" replace /> },
+  { path: "deals/new/:step", element: <NewDealPage /> },
   { path: "deals/:id", element: <DealPage /> },
   { path: "deals/:id/legs/:n", element: <LegPage /> },
 ];
