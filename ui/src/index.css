@@ -1401,3 +1401,9 @@ a.pill:hover { background: var(--line); }
 
 .app-check { display: flex; gap: 0.6rem; align-items: flex-start; font-size: 0.9rem; line-height: 1.4; }
 .app-check input { margin-top: 0.2rem; }
+
+.wizard-steps { display: flex; gap: 8px; list-style: none; padding: 0; margin: 0 0 16px; flex-wrap: wrap; }
+.wizard-steps .pill { color: var(--muted); }
+.wizard-steps .done .pill { background: #e9f7ee; border-color: #bfe5cb; color: #14532d; }
+.wizard-steps .now .pill { background: var(--ink); border-color: var(--ink); color: #fff; }
+.review-legs { margin: 8px 0; padding-left: 18px; }

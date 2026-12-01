@@ -1,10 +1,13 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import type { CreateDealInput, CreateDealResponse } from "../../api/client";
-import { buildDeal, emptyForm, emptyLeg, type DealForm, type LegForm } from "../dealForm";
+import { buildDeal, emptyForm, emptyLeg, toBaseUnits, type DealForm, type LegForm } from "../dealForm";
 import { Copyable } from "../Copyable";
 import { useSession } from "../session";
 import { sealDeal } from "../sealedTerms";
+import { formatQusdc, shortHex } from "../format";
+
+const STEPS = ["Deal", "Legs", "Review"];
 
 function dealTemplate(nowMs: number): string {
   return JSON.stringify(
@@ -42,9 +45,23 @@ export function NewDealPage() {
   const [error, setError] = useState("");
   const [fundTx, setFundTx] = useState("");
   const [seal, setSeal] = useState(false);
+  const [step, setStep] = useState(0);
 
   const setLeg = (i: number, patch: Partial<LegForm>) =>
     setForm((f) => ({ ...f, legs: f.legs.map((l, j) => (j === i ? { ...l, ...patch } : l)) }));
+
+  function next() {
+    setError("");
+    if (step === 0) {
+      if (!form.dealId.trim()) return setError("Enter a deal ID.");
+      const days = Number(form.expiresInDays);
+      if (!Number.isFinite(days) || days <= 0) return setError("Expiry must be a number of days above zero.");
+    } else {
+      const built = buildDeal(form, s.now());
+      if (!built.deal) return setError(built.error ?? "Check the deal details.");
+    }
+    setStep(step + 1);
+  }
 
   function toggleJson() {
     setError("");
@@ -126,24 +143,34 @@ export function NewDealPage() {
       </p>
 
       <div className="app-form app-form-wide">
+        {!jsonMode && (
+          <ol className="wizard-steps" aria-label="Steps">
+            {STEPS.map((label, i) => (
+              <li key={label} className={i === step ? "now" : i < step ? "done" : ""} aria-current={i === step ? "step" : undefined}>
+                <span className="pill">{i + 1}. {label}</span>
+              </li>
+            ))}
+          </ol>
+        )}
         {jsonMode ? (
           <label className="app-json">
             Deal JSON
             <textarea value={dealJson} onChange={(e) => setDealJson(e.target.value)} rows={16} spellCheck={false} />
           </label>
-        ) : (
+        ) : step === 0 ? (
+          <fieldset>
+            <legend>Deal</legend>
+            <label>
+              Deal ID
+              <input value={form.dealId} onChange={(e) => setForm({ ...form, dealId: e.target.value })} autoComplete="off" />
+            </label>
+            <label>
+              Expires in (days)
+              <input value={form.expiresInDays} inputMode="decimal" onChange={(e) => setForm({ ...form, expiresInDays: e.target.value })} />
+            </label>
+          </fieldset>
+        ) : step === 1 ? (
           <>
-            <fieldset>
-              <legend>Deal</legend>
-              <label>
-                Deal ID
-                <input value={form.dealId} onChange={(e) => setForm({ ...form, dealId: e.target.value })} autoComplete="off" />
-              </label>
-              <label>
-                Expires in (days)
-                <input value={form.expiresInDays} inputMode="decimal" onChange={(e) => setForm({ ...form, expiresInDays: e.target.value })} />
-              </label>
-            </fieldset>
             {form.legs.map((l, i) => (
               <fieldset key={i}>
                 <legend>Leg {i + 1}</legend>
@@ -188,15 +215,51 @@ export function NewDealPage() {
               </button>
             </div>
           </>
+        ) : (
+          <>
+            <div className="app-card" aria-label="Review">
+              <p>
+                <strong>{form.dealId.trim()}</strong>, expires in {form.expiresInDays} days
+              </p>
+              <ul className="review-legs">
+                {form.legs.map((l, i) => (
+                  <li key={i}>
+                    Leg {i + 1}: {l.title.trim()}, {l.amount.trim()} QUSDC to {shortHex(l.supplier.trim())}, {l.approvers.split(/[\s,]+/).filter(Boolean).length} approver(s)
+                  </li>
+                ))}
+              </ul>
+              <p>
+                <strong>Total {formatQusdc(String(form.legs.reduce((sum, l) => sum + BigInt(toBaseUnits(l.amount) ?? "0"), 0n)))} QUSDC</strong>
+              </p>
+            </div>
+            <label className="app-check">
+              <input type="checkbox" checked={seal} onChange={(e) => setSeal(e.target.checked)} />
+              Seal titles and terms. Only the roles on each leg can read them, and the operator stores ciphertext. Amounts, addresses and approvals stay readable by the operator. Every role needs a published note key.
+            </label>
+          </>
         )}
-        <label className="app-check">
-          <input type="checkbox" checked={seal} onChange={(e) => setSeal(e.target.checked)} />
-          Seal titles and terms. Only the roles on each leg can read them, and the operator stores ciphertext. Amounts, addresses and approvals stay readable by the operator. Every role needs a published note key.
-        </label>
+        {jsonMode && (
+          <label className="app-check">
+            <input type="checkbox" checked={seal} onChange={(e) => setSeal(e.target.checked)} />
+            Seal titles and terms (every role needs a published note key)
+          </label>
+        )}
         <div className="app-row">
-          <button type="button" className="btn btn-dark" disabled={pending} onClick={onCreateAndFund}>
-            Create and fund
-          </button>
+          {!jsonMode && step > 0 && (
+            <button type="button" className="btn btn-outline" disabled={pending} onClick={() => { setError(""); setStep(step - 1); }}>
+              Back
+            </button>
+          )}
+          {!jsonMode && step < STEPS.length - 1 && (
+            <button type="button" className="btn btn-dark" onClick={next}>
+              Next
+            </button>
+          )}
+          {(jsonMode || step === STEPS.length - 1) && (
+            <button type="button" className="btn btn-dark" disabled={pending} onClick={onCreateAndFund}>
+              Create and fund
+            </button>
+          )}
           {created && error && !fundTx && (
             <button type="button" className="btn btn-outline" disabled={pending} onClick={() => fund(created)}>
               Retry fund

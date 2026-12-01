@@ -49,26 +49,31 @@ export function DealPage() {
   return (
     <section>
       <h1>
-        {view.dealId} <span className="badge">{view.status}</span>
+        {view.dealId} <span className={`pill ${view.status === "SETTLED" ? "pill-ok" : view.status === "CANCELLED" ? "pill-muted" : "pill-accent"}`}>{view.status}</span>
       </h1>
-      <dl className="app-facts">
-        <div>
-          <dt>Legs you can see</dt>
-          <dd>
+      <div className="stat-cards">
+        <div className="stat-card">
+          <span className="stat-label">Legs settled</span>
+          <span className="stat-num">{settled}</span>
+          <span className="stat-hint">
             {settled} of {view.legs.length} legs settled
-          </dd>
+          </span>
         </div>
-        <div>
-          <dt>Expires</dt>
-          <dd>{new Date(view.expiresAt * 1000).toISOString().slice(0, 10)}</dd>
+        <div className="stat-card">
+          <span className="stat-label">Amount you can see</span>
+          <span className="stat-num">{formatQusdc(String(view.legs.reduce((n, l) => n + BigInt(l.amountBaseUnits), 0n)))}</span>
+          <span className="stat-hint">QUSDC</span>
         </div>
-        <div>
-          <dt>Deal root</dt>
-          <dd>
-            <Copyable value={view.dealRoot} label="deal root" />
-          </dd>
+        <div className="stat-card">
+          <span className="stat-label">Expires</span>
+          <span className="stat-num">{new Date(view.expiresAt * 1000).toISOString().slice(5, 10)}</span>
+          <span className="stat-hint">{new Date(view.expiresAt * 1000).toISOString().slice(0, 4)}</span>
         </div>
-      </dl>
+        <div className="stat-card">
+          <span className="stat-label">Deal root</span>
+          <Copyable value={view.dealRoot} label="deal root" />
+        </div>
+      </div>
       <div className="app-table">
         <table>
           <thead>

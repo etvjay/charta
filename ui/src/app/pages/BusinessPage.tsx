@@ -125,7 +125,8 @@ export function BusinessPage() {
       {profile && mine && (
         <div className="app-card" aria-label="Business status">
           <p>
-            <strong>{profile.qieId}</strong> for {profile.legalName}
+            <strong>{profile.qieId}</strong> for {profile.legalName}{" "}
+            <span className={`pill ${verified ? "pill-ok" : "pill-warn"}`}>{verified ? "Verified" : "Pending"}</span>
           </p>
           {verified ? (
             <p role="status">Verified. You can create API keys.</p>

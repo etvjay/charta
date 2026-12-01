@@ -190,6 +190,12 @@ async function openTransfers(page) {
     a.click();
   });
   await page.waitForFunction(() => document.body.innerText.includes("Confidential transfers"), { timeout: 60000, polling: 500 });
+  // The page is split into tabs; /all renders every section, which the steps below expect.
+  await page.evaluate(() => {
+    window.history.pushState({}, "", "/app/transfers/all");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+  await page.waitForFunction(() => document.body.innerText.includes("Fund the deal") || [...document.querySelectorAll("button")].some((b) => b.textContent.trim() === "Fund the deal"), { timeout: 60000, polling: 500 });
 }
 
 /** Clicks an enabled button by its exact text, inside the given selector when one is passed. */
@@ -262,7 +268,9 @@ async function noteShows(page, dealId, amountText, timeout) {
 async function fill(page, labelStart, value, within = "body") {
   const handle = await page.evaluateHandle(
     (prefix, scope) => {
-      const root = document.querySelector(scope) ?? document;
+      // Several panels can match the scope on the all-sections route; use the first one that holds the label.
+      const roots = [...document.querySelectorAll(scope)];
+      const root = roots.find((r) => [...r.querySelectorAll("label")].some((l) => l.textContent.trim().startsWith(prefix))) ?? document;
       const label = [...root.querySelectorAll("label")].find((l) => l.textContent.trim().startsWith(prefix));
       const input = label?.querySelector("input");
       if (!input) throw new Error("no input labelled " + prefix);
@@ -356,6 +364,9 @@ try {
   const recipientKey = await noteKeyOnPage(RP);
   must("recipient note key is shown on the page", /^0x0[23][0-9a-fA-F]{64}$/.test(recipientKey));
   await clickButton(RP, "Publish note key");
+  // A wallet that published an older (v1) key sees a confirm before the new key replaces it.
+  await RP.waitForFunction(() => [...document.querySelectorAll("button")].some((b) => b.textContent.trim() === "Publish new key") || document.body.innerText.includes("Published. Senders can now find this wallet"), { timeout: 20000, polling: 300 }).catch(() => {});
+  if (await RP.evaluate(() => [...document.querySelectorAll("button")].some((b) => b.textContent.trim() === "Publish new key"))) await clickButton(RP, "Publish new key");
   const published = await outcome(RP, "Published. Senders can now find this wallet", 300000);
   must("recipient publishes the note key", published.ok, published.alert);
   const mapped = await registry.walletOf(recipientKey);

@@ -182,24 +182,32 @@ export function LegPage() {
       <h1>
         Leg {leg.legIndex}: {legTitle}
       </h1>
-      <dl className="app-facts">
-        <div>
-          <dt>Your role</dt>
-          <dd>{ROLE_LABEL[leg.role]}</dd>
+      <div className="stat-cards">
+        <div className="stat-card">
+          <span className="stat-label">Your role</span>
+          <span className="pill pill-accent">{ROLE_LABEL[leg.role]}</span>
         </div>
-        <div>
-          <dt>Amount</dt>
-          <dd className="num">{formatQusdc(leg.amountBaseUnits)}</dd>
+        <div className="stat-card">
+          <span className="stat-label">Amount</span>
+          <span className="stat-num num">{formatQusdc(leg.amountBaseUnits)}</span>
+          <span className="stat-hint">QUSDC</span>
         </div>
-        <div>
-          <dt>Approvals needed</dt>
-          <dd>{leg.approvalThreshold}</dd>
+        <div className="stat-card">
+          <span className="stat-label">Approvals needed</span>
+          <span className="stat-num">{leg.approvalThreshold}</span>
         </div>
-        <div>
-          <dt>Payout tx</dt>
-          <dd>{leg.settledTxHash ? <Copyable value={leg.settledTxHash} label="payout transaction" kind="tx" /> : "Not settled"}</dd>
+        <div className="stat-card">
+          <span className="stat-label">Payout</span>
+          {leg.settledTxHash ? (
+            <>
+              <span className="pill pill-ok">Settled</span>
+              <Copyable value={leg.settledTxHash} label="payout transaction" kind="tx" />
+            </>
+          ) : (
+            <span className="pill pill-muted">Not settled</span>
+          )}
         </div>
-      </dl>
+      </div>
 
       <h2>Terms you can see</h2>
       {opened?.state === "locked" && <p className="app-note">These terms are sealed. Create your note key on the Transfers page to read them.</p>}

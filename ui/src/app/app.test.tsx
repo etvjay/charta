@@ -270,6 +270,7 @@ describe("new deal form", () => {
   const APP = "0x" + "22".repeat(20);
 
   async function fill(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(screen.getByRole("button", { name: "Next" }));
     await user.type(screen.getByLabelText("Title"), "Pallets");
     await user.type(screen.getByLabelText("Supplier wallet"), SUP);
     await user.type(screen.getByLabelText("Supplier spending key"), KEY);
@@ -277,10 +278,16 @@ describe("new deal form", () => {
     await user.type(screen.getByLabelText("Approver wallets"), APP);
   }
 
+  async function review(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(screen.getByRole("button", { name: "Next" }));
+  }
+
   it("builds the payload from the form fields", async () => {
     const user = userEvent.setup();
     const { client, chainOps } = mount("/app/deals/new");
     await fill(user);
+    await review(user);
+    expect(screen.getByLabelText("Review")).toHaveTextContent("Total 42.5 QUSDC");
     await user.click(screen.getByRole("button", { name: "Create and fund" }));
     expect(client.createDeal).toHaveBeenCalledWith(
       expect.objectContaining({ legs: [expect.objectContaining({ title: "Pallets", actorAddress: SUP, amountBaseUnits: "42500000", approverAddresses: [APP] })] }),
@@ -292,14 +299,17 @@ describe("new deal form", () => {
   it("shows a field error and does not call the API", async () => {
     const user = userEvent.setup();
     const { client } = mount("/app/deals/new");
-    await user.click(screen.getByRole("button", { name: "Create and fund" }));
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(screen.getByRole("button", { name: "Next" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(/Leg 1: enter a title/);
+    expect(screen.queryByRole("button", { name: "Create and fund" })).toBeNull();
     expect(client.createDeal).not.toHaveBeenCalled();
   });
 
   it("adds and removes legs", async () => {
     const user = userEvent.setup();
     mount("/app/deals/new");
+    await user.click(screen.getByRole("button", { name: "Next" }));
     await user.click(screen.getByRole("button", { name: "Add leg" }));
     expect(screen.getAllByLabelText("Title")).toHaveLength(2);
     await user.click(screen.getByRole("button", { name: "Remove leg 2" }));

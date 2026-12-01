@@ -106,9 +106,11 @@ Charta has three privacy layers, and they differ in strength.
 
 1. **Chain observers, confidential transfers.** Cryptographic. After a deal is funded, a JoinSplit transfer shows only note commitments, ciphertext, and a PLONK proof. Amounts and output recipients are hidden. Notes made and proved in the browser never reach the API.
 2. **Chain observers, funding and payouts.** Not hidden. The funded total, claim payouts, and withdrawals show their amounts and addresses on the token contract. Each spend also reveals which note it consumes, so spends inside one deal can be linked.
-3. **Roles inside an API deal.** Access control, not cryptography. The API stores deal fields in plaintext and filters them per role. The operator can read them, and a bug in the API could expose them. The contracts still stop the API from moving funds: claims need an on-chain mandate, an approval of the exact transfer, and a valid proof. It can censor or delay a relay.
+3. **Roles inside an API deal.** Titles and free-text terms can be sealed in the browser (the "Seal titles and terms" option on New deal, or `sealLegTerms` in the SDK). Each role's copy is encrypted to its published note key (ECDH, HKDF, AES-256-GCM), so the operator stores ciphertext only. Amounts, addresses, approvals and the deal root are not sealed: the API stores them in plaintext, filters them per role, and the operator can read them. Unsealed deals are plaintext everywhere, and a bug in the API could expose them. The contracts still stop the API from moving funds: claims need an on-chain mandate, an approval of the exact transfer, and a valid proof. It can censor or delay a relay.
 
 A shielded pool would close the gaps in layer 2 and the spend-authority gap. It is one shared set of notes under a single Merkle root, where a spend proves that it consumes some note in the tree without saying which one.
+
+Note keys: the app derives a v2 note key from a wallet signature (domain and chain bound) and still tries the older v1 key when it scans. The keyring is cached in your browser, encrypted with a non-extractable key. You can export it as a password-protected backup or forget it on this device. Losing the cache never loses funds, because the key can be derived again from the wallet.
 
 Roadmap, not built:
 - A shared note tree, so spends are unlinkable and anonymity sets grow with use.
