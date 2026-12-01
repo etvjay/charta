@@ -72,6 +72,23 @@ export function parseNoteKey(text: string): string {
   return key.toLowerCase();
 }
 
+/** The compressed note key a wallet published, read through the read endpoints with retry. Null when none. */
+export async function noteKeyFor({
+  config,
+  wallet,
+  contractFactory = defaultFactory,
+  read,
+}: {
+  config: ChainConfig;
+  wallet: string;
+  contractFactory?: RegistryFactory;
+  read?: ReadRetryOptions;
+}): Promise<string | null> {
+  const registry = config.noteKeyRegistry;
+  if (!registry) throw new Error("This network has no note key registry yet.");
+  return withReadRetry(readNetworkFor(config.chainId), (provider) => lookupNoteKey({ provider, registry, wallet, contractFactory }), read);
+}
+
 /**
  * The wallet the chain published for this compressed note key, or null when no wallet has published it. The read goes
  * through the read endpoints with retry, so a failed read throws instead of looking like an unpublished key.

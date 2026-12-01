@@ -4,12 +4,21 @@ import type { ScopedDealView } from "../../api/client";
 import { ROLE_LABEL, formatQusdc, shortHex } from "../format";
 import { Copyable } from "../Copyable";
 import { useSession } from "../session";
+import type { OpenedLeg } from "../sealedTerms";
+import { useOpenedLegs } from "../useOpenedLegs";
+
+function legTitle(opened: OpenedLeg | undefined, plain: string): string {
+  if (opened?.state === "open") return opened.title ?? plain;
+  if (opened?.state === "locked" || opened?.state === "failed") return "Sealed";
+  return plain;
+}
 
 export function DealPage() {
   const { id = "" } = useParams();
-  const { loadDeal } = useSession();
+  const { loadDeal, address, noteKeyRing } = useSession();
   const [view, setView] = useState<ScopedDealView | null>(null);
   const [error, setError] = useState("");
+  const openedLegs = useOpenedLegs(view, address, noteKeyRing);
 
   useEffect(() => {
     let live = true;
@@ -76,7 +85,7 @@ export function DealPage() {
             {view.legs.map((leg) => (
               <tr key={leg.legIndex}>
                 <td>{leg.legIndex}</td>
-                <td>{leg.title}</td>
+                <td>{legTitle(openedLegs[leg.legIndex], leg.title)}</td>
                 <td>{ROLE_LABEL[leg.role]}</td>
                 <td className="num">{formatQusdc(leg.amountBaseUnits)}</td>
                 <td>{leg.settledTxHash ? <Copyable value={leg.settledTxHash} label="payout transaction" kind="tx" /> : "Not settled"}</td>

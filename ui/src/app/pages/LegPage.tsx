@@ -4,6 +4,7 @@ import type { ScopedDealView, ScopedLeg } from "../../api/client";
 import { ROLE_LABEL, formatQusdc, shortHex } from "../format";
 import { Copyable } from "../Copyable";
 import { useSession } from "../session";
+import { useOpenedLegs } from "../useOpenedLegs";
 
 const CLAIM_WINDOW_SECONDS = 3600;
 
@@ -40,6 +41,7 @@ export function LegPage() {
   const [holder, setHolder] = useState("");
   const [digest, setDigest] = useState("");
   const [receipt, setReceipt] = useState("");
+  const openedLegs = useOpenedLegs(view, s.address, s.noteKeyRing);
 
   useEffect(() => {
     let live = true;
@@ -78,6 +80,9 @@ export function LegPage() {
     );
 
   const viewer = view.viewerAddress.toLowerCase();
+  const opened = openedLegs[leg.legIndex];
+  const legTitle = opened?.state === "open" && opened.title ? opened.title : leg.title;
+  const legTerms = opened?.state === "open" ? opened.terms : leg.terms;
   const canApprove = leg.role === "APPROVER" || leg.role === "ORIGINATOR";
   const canClaim = leg.role === "ACTOR" && Boolean(leg.stealthEnvelope) && !leg.settledTxHash;
 
@@ -175,7 +180,7 @@ export function LegPage() {
     <section>
       <p>{back}</p>
       <h1>
-        Leg {leg.legIndex}: {leg.title}
+        Leg {leg.legIndex}: {legTitle}
       </h1>
       <dl className="app-facts">
         <div>
@@ -197,11 +202,13 @@ export function LegPage() {
       </dl>
 
       <h2>Terms you can see</h2>
-      {Object.keys(leg.terms).length === 0 ? (
+      {opened?.state === "locked" && <p className="app-note">These terms are sealed. Create your note key on the Transfers page to read them.</p>}
+      {opened?.state === "failed" && <p className="app-note">These terms are sealed to a note key this device does not have. Import your backup, then reload.</p>}
+      {Object.keys(legTerms).length === 0 ? (
         <p className="app-note">None</p>
       ) : (
         <dl className="app-terms">
-          {Object.entries(leg.terms).map(([k, v]) => (
+          {Object.entries(legTerms).map(([k, v]) => (
             <div key={k}>
               <dt>{k}</dt>
               <dd>{v}</dd>

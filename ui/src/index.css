@@ -1398,3 +1398,6 @@ a.pill:hover { background: var(--line); }
 .device-vault .file-pick input { font-size: 14px; max-width: 220px; }
 .device-vault .app-form { margin: 0; }
 
+
+.app-check { display: flex; gap: 0.6rem; align-items: flex-start; font-size: 0.9rem; line-height: 1.4; }
+.app-check input { margin-top: 0.2rem; }

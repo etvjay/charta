@@ -4,6 +4,7 @@ import type { CreateDealInput, CreateDealResponse } from "../../api/client";
 import { buildDeal, emptyForm, emptyLeg, type DealForm, type LegForm } from "../dealForm";
 import { Copyable } from "../Copyable";
 import { useSession } from "../session";
+import { sealDeal } from "../sealedTerms";
 
 function dealTemplate(nowMs: number): string {
   return JSON.stringify(
@@ -40,6 +41,7 @@ export function NewDealPage() {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [fundTx, setFundTx] = useState("");
+  const [seal, setSeal] = useState(false);
 
   const setLeg = (i: number, patch: Partial<LegForm>) =>
     setForm((f) => ({ ...f, legs: f.legs.map((l, j) => (j === i ? { ...l, ...patch } : l)) }));
@@ -88,6 +90,20 @@ export function NewDealPage() {
     setPending(true);
     setError("");
     setFundTx("");
+    if (seal) {
+      if (!s.noteKey) {
+        setError("Create your note key on the Transfers page first. Sealed terms are encrypted to it.");
+        setPending(false);
+        return;
+      }
+      try {
+        input = await sealDeal(input, { address: s.address, noteKey: s.noteKey.publicKey }, (w) => s.transferOps.noteKeyFor({ config: s.chain, wallet: w }));
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Could not seal the terms");
+        setPending(false);
+        return;
+      }
+    }
     let deal: CreateDealResponse;
     try {
       deal = await s.client().createDeal(input, `charta-${s.now()}`);
@@ -173,6 +189,10 @@ export function NewDealPage() {
             </div>
           </>
         )}
+        <label className="app-check">
+          <input type="checkbox" checked={seal} onChange={(e) => setSeal(e.target.checked)} />
+          Seal titles and terms. Only the roles on each leg can read them, and the operator stores ciphertext. Amounts, addresses and approvals stay readable by the operator. Every role needs a published note key.
+        </label>
         <div className="app-row">
           <button type="button" className="btn btn-dark" disabled={pending} onClick={onCreateAndFund}>
             Create and fund

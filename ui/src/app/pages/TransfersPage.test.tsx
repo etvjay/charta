@@ -41,6 +41,7 @@ function makeOps(over: Record<string, unknown> = {}) {
     publishNoteKey: vi.fn(async () => ({ txHash: "0xpubtx" })),
     /** No wallet is published for a key unless a test says so. */
     walletForKey: vi.fn(async () => null),
+    noteKeyFor: vi.fn(async () => null),
     ...over,
   };
 }
