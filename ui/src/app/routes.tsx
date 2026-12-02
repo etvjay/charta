@@ -5,6 +5,7 @@ import { LegPage } from "./pages/LegPage";
 import { NewDealPage } from "./pages/NewDealPage";
 import { TransfersPage } from "./pages/TransfersPage";
 import { OpenDealPage } from "./pages/OpenDealPage";
+import { GuidePage } from "./pages/GuidePage";
 import { BusinessPage } from "./pages/BusinessPage";
 
 export const appChildren: RouteObject[] = [
@@ -13,6 +14,7 @@ export const appChildren: RouteObject[] = [
   { path: "transfers", element: <Navigate to="/app/transfers/key" replace /> },
   { path: "transfers/:tab", element: <TransfersPage /> },
   { path: "business", element: <BusinessPage /> },
+  { path: "guide", element: <GuidePage /> },
   { path: "deals/new", element: <Navigate to="/app/deals/new/deal" replace /> },
   { path: "deals/new/:step", element: <NewDealPage /> },
   { path: "deals/:id", element: <DealPage /> },

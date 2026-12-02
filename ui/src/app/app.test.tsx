@@ -264,6 +264,15 @@ describe("new deal page", () => {
   });
 });
 
+describe("guide", () => {
+  it("is in the nav and covers deals, businesses and confidential transfers", async () => {
+    mount("/app/guide");
+    expect(await screen.findByRole("heading", { name: "Guide" })).toBeInTheDocument();
+    for (const name of ["Deals", "Businesses", "Confidential transfers"]) expect(screen.getByRole("heading", { name })).toBeInTheDocument();
+    expect(within(screen.getByRole("navigation", { name: "App" })).getByRole("link", { name: "Guide" })).toHaveAttribute("href", "/app/guide");
+  });
+});
+
 describe("new deal steps", () => {
   it("sends a direct visit to a later step back to the first", async () => {
     mount("/app/deals/new/review");

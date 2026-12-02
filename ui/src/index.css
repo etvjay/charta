@@ -1489,3 +1489,11 @@ legend { font-size: 13px; font-weight: 500; color: var(--muted); }
   .app-top-right { grid-column: 1 / -1; flex: none; width: 100%; flex-wrap: wrap; }
   .frame-app .app-top-right .app-wallet-chip { margin-left: 0; }
 }
+
+.app-guide { display: grid; gap: 16px; max-width: 760px; }
+.guide-toc { display: flex; flex-wrap: wrap; gap: 8px; }
+.guide-toc a { padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--muted); font-size: 14px; text-decoration: none; }
+.guide-toc a:hover { color: var(--ink); }
+.guide-steps { margin: 0; padding-left: 20px; display: grid; gap: 8px; line-height: 1.55; }
+.app-guide .app-panel { scroll-margin-top: 72px; }
+.app-guide code { padding: 1px 6px; border-radius: 4px; background: var(--soft); font-size: 13px; }

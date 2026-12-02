@@ -124,6 +124,7 @@ export function AppLayout() {
           Transfers
         </NavLink>
         <NavLink to="/app/business">Business</NavLink>
+        <NavLink to="/app/guide">Guide</NavLink>
         <NavLink to="/app/settings">Settings</NavLink>
       </nav>
       <main className="app-main">
