@@ -7,7 +7,7 @@ export function Layout() {
   const inApp = pathname === "/app" || pathname.startsWith("/app/");
   const bare = pathname === "/app" || pathname.startsWith("/app/") || pathname === "/docs" || pathname.startsWith("/docs/");
   return (
-    <div className="frame">
+    <div className={inApp ? "frame frame-app" : "frame"}>
       <div className="sheet">
         {!inApp && <NavBar />}
         <Outlet />
