@@ -1,6 +1,7 @@
 import { Copyable } from "../../Copyable";
 import { formatCard } from "../../../transfers/card";
 import { DeviceVault } from "../DeviceVault";
+import { SpendingKeyCard } from "../SpendingKeyCard";
 import { useTransfers } from "./TransfersContext";
 import { REPUBLISH_WARNING } from "./shared";
 
@@ -70,6 +71,7 @@ export function KeyPanel() {
       )}
 
       </div>
+      {s.address && <SpendingKeyCard />}
       {s.noteKey && <DeviceVault />}
     </>
   );
