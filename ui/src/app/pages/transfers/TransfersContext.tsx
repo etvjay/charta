@@ -38,6 +38,7 @@ function useTransfersState() {
   const registry = Boolean(s.chain.noteKeyRegistry);
   /** The wallet the chain published for a note key. A failed read rejects, so the field can say so. */
   const lookupWallet = async (publicKey: string) => s.transferOps.walletForKey({ config: s.chain, publicKey });
+  const lookupKey = async (wallet: string) => s.transferOps.noteKeyFor({ config: s.chain, wallet });
 
   useEffect(() => {
     let live = true;
@@ -268,7 +269,6 @@ function useTransfersState() {
       if (!noteKey) throw new Error("Create your note key first.");
       setTxs([]);
       setStep("publish");
-      await assertStableSigning(signer);
       const out = await s.transferOps.publishNoteKey({ signer, config: s.chain, noteKey, wallet });
       setTxs([out.txHash]);
       setPublished(`${s.chain.chainId}|${wallet}|${noteKey.publicKey}`);
@@ -328,7 +328,7 @@ function useTransfersState() {
           ? "Publishing waits until the published key can be read. Refresh to try again."
           : keyNow.state === "none"
             ? NO_KEY_PUBLISHED
-            : "After this, senders can find this wallet from your note key alone.";
+            : "After this, senders can send to this wallet address alone.";
   const { tab = "all" } = useParams();
   useEffect(() => {
     if (tab === "send") setGoSend(false);
@@ -336,7 +336,7 @@ function useTransfersState() {
 
   return {
     s, amount, setAmount, days, setDays, step, error, txs, zkReady, cipher, setCipher, readOut, scanning, claimError, recipientView,
-    published, confirmRepublish, setConfirmRepublish, busy, registry, lookupWallet, goSend, legacyDeals, notesForYou, keyNow, claimsHeld,
+    published, confirmRepublish, setConfirmRepublish, busy, registry, lookupWallet, lookupKey, goSend, legacyDeals, notesForYou, keyNow, claimsHeld,
     refresh, makeKey, create, sendTo, revokeRecipient, publish, withdraw, claim, getTestQusdc, read, publishReady, publishNote, tab,
   };
 }

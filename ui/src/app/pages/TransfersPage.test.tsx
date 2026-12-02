@@ -78,7 +78,7 @@ async function typeKey(key: string, amount = "1") {
   await screen.findByText("No notes for you yet.");
   await waitFor(() => expect(screen.queryByText(/Checking the chain/)).toBeNull());
   await user.type(screen.getByLabelText("Amount to send (QUSDC)"), amount);
-  await user.type(screen.getByLabelText("Recipient note key"), key);
+  await user.type(screen.getByLabelText("Recipient wallet or note key"), key);
   return user;
 }
 
@@ -213,7 +213,7 @@ describe("TransfersPage: publishing the note key", () => {
 describe("TransfersPage: sending by note key", () => {
   it("shows the note key field, not the card field, where the registry is on", async () => {
     renderPage(vaultWith({}), makeOps(), [payloadFor()]);
-    expect(await screen.findByLabelText("Recipient note key")).toBeInTheDocument();
+    expect(await screen.findByLabelText("Recipient wallet or note key")).toBeInTheDocument();
     expect(screen.queryByLabelText("Recipient card")).toBeNull();
   });
 
@@ -240,6 +240,22 @@ describe("TransfersPage: sending by note key", () => {
     expect(ops.grantRecipientMandate).not.toHaveBeenCalled();
   });
 
+  it("sends to a wallet address alone, using the note key that wallet published", async () => {
+    const ops = makeOps({ noteKeyFor: vi.fn(async () => RECIPIENT_KEY) });
+    renderPage(vaultWith({}), ops, [payloadFor()]);
+    await typeKey(OTHER_WALLET);
+    expect(await screen.findByText(/using the note key it published/)).toBeInTheDocument();
+    expect(ops.noteKeyFor).toHaveBeenCalledWith(expect.objectContaining({ wallet: OTHER_WALLET }));
+    expect(screen.getByRole("button", { name: "Confirm and send" })).toBeInTheDocument();
+  });
+
+  it("tells the sender when a wallet has published no note key", async () => {
+    renderPage(vaultWith({}), makeOps(), [payloadFor()]);
+    await typeKey(OTHER_WALLET);
+    expect(await screen.findByRole("alert")).toHaveTextContent("has not published a note key yet");
+    expect(screen.queryByRole("button", { name: "Confirm and send" })).toBeNull();
+  });
+
   it("says the registry could not be read when the lookup fails", async () => {
     const ops = makeOps({
       walletForKey: vi.fn(async () => {
@@ -258,7 +274,7 @@ describe("TransfersPage: sending by note key", () => {
     const ops = makeOps({ walletForKey: vi.fn(async () => OTHER_WALLET) });
     renderPage(vaultWith({}), ops, [payloadFor()]);
     await typeKey(RECIPIENT_KEY);
-    expect(await screen.findByText(/the wallet published for this key/)).toBeInTheDocument();
+    expect(await screen.findByText(/using the note key it published/)).toBeInTheDocument();
     expect(screen.getByText(OTHER_WALLET)).toBeInTheDocument();
     expect(ops.grantRecipientMandate).not.toHaveBeenCalled();
     expect(ops.splitNote).not.toHaveBeenCalled();
@@ -322,7 +338,7 @@ describe("TransfersPage: sending by note key", () => {
 
 describe("TransfersPage: the published note key and claims", () => {
   const KEY_DIFFERS = "Your published note key differs from the key this wallet derives now. Claims are blocked for notes sent to the published key.";
-  const NO_KEY_PUBLISHED = "No note key is published for this wallet yet. Publish it so senders can find you.";
+  const NO_KEY_PUBLISHED = "No note key is published for this wallet yet. Publish it so senders can pay your wallet address.";
   const REGISTRY_UNREADABLE = "Could not read the note key registry. Try again.";
   const OTHER_KEY = new SigningKey("0x" + "23".repeat(32)).compressedPublicKey;
   const REPUBLISH_WARNING =

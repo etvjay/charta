@@ -2,13 +2,14 @@ import { useEffect, useMemo, useState } from "react";
 import { Copyable } from "../../Copyable";
 import { formatQusdc } from "../../format";
 import { type Note } from "../../../transfers/notes";
-import { type Card, type KeyLookup, NOT_PUBLISHED, REGISTRY_UNREADABLE, readCardField, readKeyField } from "./shared";
+import { type Card, type KeyLookup, NOT_PUBLISHED, NO_NOTE_KEY_FOR_WALLET, REGISTRY_UNREADABLE, readCardField, readKeyField } from "./shared";
 
 export function NoteCard({
   note,
   registry,
   onSend,
   onLookup,
+  onLookupKey,
   onWithdraw,
   busy,
 }: {
@@ -17,6 +18,8 @@ export function NoteCard({
   registry: boolean;
   onSend: (note: Note, amount: string, card: Card) => void;
   onLookup: (publicKey: string) => Promise<string | null>;
+  /** The note key a wallet published, or null when it has published none. */
+  onLookupKey: (wallet: string) => Promise<string | null>;
   onWithdraw: (note: Note) => void;
   busy: boolean;
 }) {
@@ -25,7 +28,23 @@ export function NoteCard({
   const [lookup, setLookup] = useState<KeyLookup | null>(null);
   const cardField = useMemo(() => readCardField(text), [text]);
   const keyField = useMemo(() => readKeyField(text), [text]);
+  const typedWallet = registry && /^0x[0-9a-fA-F]{40}$/.test(text.trim()) ? text.trim() : null;
+  const [byWallet, setByWallet] = useState<{ wallet: string; key: string | null; error: string } | null>(null);
   const key = registry ? keyField.key : null;
+
+  // A wallet address is enough to send to: the registry holds the note key that wallet published.
+  useEffect(() => {
+    if (!typedWallet) return;
+    let live = true;
+    onLookupKey(typedWallet).then(
+      (k) => live && setByWallet({ wallet: typedWallet, key: k, error: "" }),
+      () => live && setByWallet({ wallet: typedWallet, key: null, error: REGISTRY_UNREADABLE })
+    );
+    return () => {
+      live = false;
+    };
+  }, [typedWallet]);
+  const walletFound = typedWallet && byWallet?.wallet === typedWallet ? byWallet : null;
 
   // Looks up the wallet once a complete key is in the field. A result for a key that has since changed is dropped.
   // The effect is keyed on the key alone: onLookup changes on every render. The card remounts when the chain changes
@@ -43,8 +62,16 @@ export function NoteCard({
   }, [key]);
 
   const found = key && lookup?.key === key ? lookup : null;
-  const recipient: Card | null = registry ? (found?.wallet ? { wallet: found.wallet, publicKey: found.key } : null) : cardField.card;
-  const fieldError = registry ? keyField.error : cardField.error;
+  const recipient: Card | null = registry
+    ? typedWallet
+      ? walletFound?.key
+        ? { wallet: typedWallet, publicKey: walletFound.key }
+        : null
+      : found?.wallet
+        ? { wallet: found.wallet, publicKey: found.key }
+        : null
+    : cardField.card;
+  const fieldError = registry ? (typedWallet ? "" : keyField.error) : cardField.error;
   return (
     <li className="app-action">
       <p>
@@ -55,13 +82,13 @@ export function NoteCard({
         <input value={amount} inputMode="decimal" onChange={(e) => setAmount(e.target.value)} />
       </label>
       <label>
-        {registry ? "Recipient note key" : "Recipient card"}
+        {registry ? "Recipient wallet or note key" : "Recipient card"}
         <input
           value={text}
           onChange={(e) => setText(e.target.value)}
           autoComplete="off"
           spellCheck={false}
-          placeholder={registry ? "0x02… or 0x03…" : "charta-card-v1:0x…:0x…"}
+          placeholder={registry ? "Wallet address 0x…, or note key 0x02…" : "charta-card-v1:0x…:0x…"}
         />
       </label>
       {fieldError && (
@@ -70,6 +97,17 @@ export function NoteCard({
         </p>
       )}
       {key && !found && <p className="app-status">Looking up the wallet for this key…</p>}
+      {typedWallet && !walletFound && <p className="app-status">Looking up the note key this wallet published…</p>}
+      {walletFound?.error && (
+        <p role="alert" className="app-error">
+          {walletFound.error}
+        </p>
+      )}
+      {walletFound && !walletFound.error && !walletFound.key && (
+        <p role="alert" className="app-error">
+          {NO_NOTE_KEY_FOR_WALLET}
+        </p>
+      )}
       {found?.error && (
         <p role="alert" className="app-error">
           {found.error}
@@ -85,7 +123,7 @@ export function NoteCard({
           <p className="app-note">
             {registry ? (
               <>
-                Send to <Copyable value={recipient.wallet} label="recipient wallet" full />, the wallet published for this key.
+                Send to <Copyable value={recipient.wallet} label="recipient wallet" full />, using the note key it published.
               </>
             ) : (
               <>

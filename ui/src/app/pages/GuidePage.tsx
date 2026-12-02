@@ -52,7 +52,7 @@ export function GuidePage() {
         <h2>Confidential transfers</h2>
         <p>Move value inside a funded deal without showing the amounts on chain. The proof is made in your browser and takes about 30 seconds. Do not close the tab while it runs.</p>
         <ol className="guide-steps">
-          <li><strong>Your key.</strong> Choose <strong>Create note key</strong>. Your wallet signs one message and nothing goes on chain. Then <strong>Publish note key</strong> so senders can find your wallet from the key alone. The key is also saved encrypted on this device. You can export a password-protected backup or forget the device.</li>
+          <li><strong>Your key.</strong> Choose <strong>Create note key</strong>. Your wallet signs one message and nothing goes on chain. Then <strong>Publish note key</strong> once. After that, anyone can send you confidential transfers with your wallet address alone. The key is also saved encrypted on this device. You can export a password-protected backup or forget the device.</li>
           <li><strong>Fund.</strong> Enter an amount and days, then <strong>Fund the deal</strong>. This creates your first note.</li>
           <li><strong>Send.</strong> Pick a note, enter the amount to send and the recipient's note key, then <strong>Split and send</strong>. The recipient is looked up from the registry. If nobody has published that key, you will be told.</li>
           <li><strong>Inbox.</strong> The recipient opens Inbox, scans for notes sent to them and claims them. A note can also be withdrawn to tokens. Withdrawing makes the amount and address public.</li>

@@ -201,10 +201,10 @@ async function openTransfers(page) {
 /** After a reload the device vault may restore the note key, so the Create note key button can be absent. */
 async function ensureKey(page) {
   await page.waitForFunction(
-    () => document.body.innerText.includes("Share this note key") || [...document.querySelectorAll("button")].some((b) => b.textContent.trim() === "Create note key" && !b.disabled),
+    () => document.body.innerText.includes("and your note key is") || [...document.querySelectorAll("button")].some((b) => b.textContent.trim() === "Create note key" && !b.disabled),
     { timeout: 120000, polling: 500 }
   );
-  if (!(await page.evaluate(() => document.body.innerText.includes("Share this note key")))) await clickButton(page, "Create note key");
+  if (!(await page.evaluate(() => document.body.innerText.includes("and your note key is")))) await clickButton(page, "Create note key");
 }
 
 /** Clicks an enabled button by its exact text, inside the given selector when one is passed. */
@@ -369,7 +369,7 @@ try {
   const RP = await openPage(browser, recipientW, recipientSent, "recipient");
   await openTransfers(RP);
   await clickButton(RP, "Create note key");
-  await RP.waitForFunction(() => document.body.innerText.includes("Share this note key"), { timeout: 180000, polling: 500 });
+  await RP.waitForFunction(() => document.body.innerText.includes("and your note key is"), { timeout: 180000, polling: 500 });
   const recipientKey = await noteKeyOnPage(RP);
   must("recipient note key is shown on the page", /^0x0[23][0-9a-fA-F]{64}$/.test(recipientKey));
   await clickButton(RP, "Publish note key");
@@ -385,7 +385,7 @@ try {
   const C = await openPage(browser, creatorW, creatorSent, "creator");
   await openTransfers(C);
   await clickButton(C, "Create note key");
-  await C.waitForFunction(() => document.body.innerText.includes("Share this note key"), { timeout: 180000, polling: 500 });
+  await C.waitForFunction(() => document.body.innerText.includes("and your note key is"), { timeout: 180000, polling: 500 });
   const creatorQusdc = await token.balanceOf(creatorW.address);
   if (creatorQusdc < DEAL_U) {
     await clickButton(C, "Get 100 test QUSDC");
@@ -408,7 +408,7 @@ try {
   // to this deal's row, and the split counts only once its transaction is mined.
   const CARD = 'ul[aria-label="Your notes"]';
   const ROW = noteRow(CARD, dealId);
-  await fill(C, "Recipient note key", recipientKey, ROW);
+  await fill(C, "Recipient wallet or note key", recipientKey, ROW);
   await C.waitForFunction(
     (s, addr) => [...document.querySelectorAll(s)].some((li) => li.innerText.toLowerCase().includes(addr)) || document.querySelector('[role="alert"]') !== null,
     { timeout: 120000, polling: 500 },
@@ -456,7 +456,7 @@ try {
 
   // 5b. The reloaded change note can be sent again. Its row is this deal's row, so the send form belongs to that note.
   try {
-    await fill(C, "Recipient note key", recipientKey, ROW);
+    await fill(C, "Recipient wallet or note key", recipientKey, ROW);
     await C.waitForFunction(
       (s, addr) => [...document.querySelectorAll(s)].some((li) => li.innerText.toLowerCase().includes(addr)) || document.querySelector('[role="alert"]') !== null,
       { timeout: 120000, polling: 500 },
@@ -477,16 +477,16 @@ try {
   // 6. Refusals: a key nobody published, and a card typed into the key field.
   try {
     const unknownKey = Wallet.createRandom().signingKey.compressedPublicKey;
-    await fill(C, "Recipient note key", unknownKey, ROW);
+    await fill(C, "Recipient wallet or note key", unknownKey, ROW);
     await C.waitForFunction(
       () => document.body.innerText.includes("No wallet is published for this key") || document.querySelector('[role="alert"]') !== null,
       { timeout: 120000, polling: 500 }
     );
     record("a key nobody published is refused", (await bodyText(C)).includes("No wallet is published for this key"), await alertText(C));
-    await fill(C, "Recipient note key", `charta-card-v1:${recipientW.address}:${recipientKey}`, ROW);
+    await fill(C, "Recipient wallet or note key", `charta-card-v1:${recipientW.address}:${recipientKey}`, ROW);
     await C.waitForFunction(() => document.querySelector('[role="alert"]') !== null, { timeout: 60000, polling: 500 });
     record("a card is refused in the key field", !(await bodyText(C)).includes("Confirm and send"), await alertText(C));
-    await fill(C, "Recipient note key", "", ROW);
+    await fill(C, "Recipient wallet or note key", "", ROW);
   } catch (e) {
     record("refusals ran on the creator page", false, withCause(e));
   }

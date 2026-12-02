@@ -198,7 +198,7 @@ try {
   if (FULL && !err) {
     await typeInto("Amount to send (QUSDC)", SPLIT);
     await typeInto("Recipient wallet", recipient.address);
-    await typeInto("Recipient note key", recipient.signingKey.compressedPublicKey);
+    await typeInto("Recipient wallet or note key", recipient.signingKey.compressedPublicKey);
     await clickText("button", "Split and send");
     await page.waitForFunction(() => document.querySelector("[role=alert]") || document.querySelector('[data-testid="handoff-note"]'), { timeout: 900000 });
     err = await alertText();

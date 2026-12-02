@@ -53,10 +53,11 @@ export interface KeyLookup {
   error: string;
 }
 
+export const NO_NOTE_KEY_FOR_WALLET = "This wallet has not published a note key yet. Ask them to open Transfers, Your key, and press Publish note key once.";
 export const NOT_PUBLISHED = "No wallet is published for this key. Ask the recipient to publish their key first.";
 /** Shown where the registry could not be read. Claims wait for a read that works, and Refresh tries again. */
 export const REGISTRY_UNREADABLE = "Could not read the note key registry. Try again.";
 export const KEY_DIFFERS = "Your published note key differs from the key this wallet derives now. Claims are blocked for notes sent to the published key.";
-export const NO_KEY_PUBLISHED = "No note key is published for this wallet yet. Publish it so senders can find you.";
+export const NO_KEY_PUBLISHED = "No note key is published for this wallet yet. Publish it so senders can pay your wallet address.";
 export const REPUBLISH_WARNING =
   "This wallet already publishes a different note key. Notes sent to the old key stay unreadable after you publish the new one.";

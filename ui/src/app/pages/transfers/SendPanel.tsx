@@ -4,7 +4,7 @@ import { NoteCard } from "./NoteCard";
 import { useTransfers } from "./TransfersContext";
 
 export function SendPanel() {
-  const { s, legacyDeals, registry, busy, lookupWallet, sendTo, withdraw, recipientView, revokeRecipient } = useTransfers();
+  const { s, legacyDeals, registry, busy, lookupWallet, lookupKey, sendTo, withdraw, recipientView, revokeRecipient } = useTransfers();
   return (
     <>
 <div className="app-panel">
@@ -22,7 +22,7 @@ export function SendPanel() {
       ) : (
         <ul className="app-actions" aria-label="Your notes">
           {s.notes.map((n) => (
-            <NoteCard key={`${s.chain.chainId}:${n.salt}`} note={n} registry={registry} busy={busy} onLookup={lookupWallet} onSend={sendTo} onWithdraw={withdraw} />
+            <NoteCard key={`${s.chain.chainId}:${n.salt}`} note={n} registry={registry} busy={busy} onLookup={lookupWallet} onLookupKey={lookupKey} onSend={sendTo} onWithdraw={withdraw} />
           ))}
         </ul>
       )}

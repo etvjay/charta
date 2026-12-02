@@ -18,13 +18,13 @@ export function KeyPanel() {
           <button type="button" className="btn btn-outline" disabled={busy || !s.signer} onClick={makeKey}>
             Create note key
           </button>
-          <span className="app-note">Your wallet signs one message. Nothing is sent to the chain.</span>
+          <span className="app-note">Your wallet signs one message. Nothing is sent to the chain. Next you publish it, so senders need only your wallet address.</span>
         </div>
       ) : s.address && registry ? (
         <p>
           Your wallet is <Copyable value={s.address} label="wallet" full /> and your note key is{" "}
-          <Copyable value={s.noteKey.publicKey} label="note key" full />. Share this note key. Publish it below first, so senders can find
-          your wallet from it.
+          <Copyable value={s.noteKey.publicKey} label="note key" full />. Publish it below once. After that, anyone can send you confidential
+          transfers with your wallet address alone.
         </p>
       ) : s.address ? (
         <p>
